@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Un botón de la barra de lo elegido (o su fila en el menú «Más»): icono (o el dibujito de una curva), texto, valor
-// y la tecla dibujada. Con `measure`, una copia invisible para medir lo que ocupa (sin testid ni foco).
+// y la tecla dibujada. Con `measure`, una copia invisible para medir lo que ocupa (sin testid ni foco; `data-for` dice
+// de cuál es, para las pruebas: así se lee un botón aunque esté en «Más»).
 import AppIcon from '../AppIcon.vue'
 import CurveIcon from '../CurveIcon.vue'
 import KeyHint from '../KeyHint.vue'
@@ -23,6 +24,7 @@ defineEmits<{ press: [el: HTMLElement] }>()
     :aria-label="action.aria ?? action.label"
     :title="action.title ?? action.label"
     :data-testid="measure ? undefined : action.testid"
+    :data-for="measure ? action.testid : undefined"
     :data-common="action.common || undefined"
     :data-summary="action.summary"
     :tabindex="measure ? -1 : undefined"

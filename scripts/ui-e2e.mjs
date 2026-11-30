@@ -639,7 +639,8 @@ try {
     check('Tiene un mínimo por abajo: siempre se ven la regla, la fila «Vídeo» y el pie', tv >= 120, `${Math.round(tv)} px`)
     g = await grip()
     await app.drag({ x: g.x, y: g.y }, { x: g.x, y: 5 }, 8)
-    check('Y por arriba: la vista previa nunca baja de 200 px', (await top()) === 200, String(await top()))
+    // El mínimo de arriba es el que deja la biblioteca usable (está siempre a la derecha de la vista previa).
+    check('Y por arriba: la parte de arriba nunca baja de 290 px', (await top()) === 290, String(await top()))
     g = await grip()
     await app.drag({ x: g.x, y: g.y }, { x: g.x, y: s.y + 90 }, 8)
     check('Se recuerda (localStorage)', Math.abs(Number(await stored()) * (await app.evaluate('return document.querySelector("[data-testid=editor-work]").clientHeight - 26')) - (await top())) <= 3, String(await stored()))
@@ -696,7 +697,7 @@ try {
     check('El bloque del original borrado dice «No encuentro este vídeo»', !!lost, lost ?? '')
     await app.click(`[data-testid=clip-block-${ids.length}]`)
     await shot('23-no-encuentro.png')
-    check('El trozo perdido ofrece «Buscarlo» además de quitarlo', !!(await app.text('[data-testid=relink-clip]')) && !!(await app.text('[data-testid=remove-clip]')))
+    check('El trozo perdido ofrece «Buscarlo» además de quitarlo', !!(await app.text('[data-testid=relink-clip]')) && (await app.evaluate('const b = document.querySelector("[data-testid=remove-clip]"); return !!b && !b.disabled && b.getAttribute("aria-label") === "Quitar del vídeo"')))
     await app.click('[data-testid=save-video]')
     check('Con un original perdido no deja guardar y lo explica', (await app.text('[data-testid=toast]'))?.startsWith('Antes de guardar, busca') && !!(await app.text('[data-testid=editor]')))
     await app.click('[data-testid=remove-clip]')

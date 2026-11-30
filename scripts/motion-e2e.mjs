@@ -600,7 +600,7 @@ try {
     await app.clickAt(c2.x, c2.y)
     await sleep(300)
     await seekTo(12_000)
-    const label = await app.evaluate('return document.querySelector("[data-testid=clip-corner]").getAttribute("aria-label")')
+    const label = await app.evaluate('return document.querySelector("[data-testid=clip-corner], [data-for=clip-corner]").getAttribute("aria-label")')
     check('En la barra del trozo: «Llevar a una esquina aquí» (Q)', label === 'Llevar a una esquina aquí', label)
     await shot('motion-08-barra-trozo-esquina.png')
     await queuePick([blue])
@@ -635,7 +635,7 @@ try {
     await app.clickAt(c2b.x, c2b.y)
     await sleep(300)
     await seekTo(16_000)
-    const label2 = await app.evaluate('return document.querySelector("[data-testid=clip-corner]").getAttribute("aria-label")')
+    const label2 = await app.evaluate('return document.querySelector("[data-testid=clip-corner], [data-for=clip-corner]").getAttribute("aria-label")')
     check('Ya en la esquina, el botón dice «Volver a pantalla completa aquí»', label2 === 'Volver a pantalla completa aquí', label2)
     await app.click('[data-testid=clip-corner]')
     own = await ownLook(1)
@@ -650,7 +650,7 @@ try {
 
     // Elegir «Tu vídeo» en su pista: lo que tiene sentido para él (sin partir, duplicar, mover ni recortar).
     await selectItem(own.id)
-    const bar = await app.evaluate(`const b = document.querySelector('[data-testid=item-bar]'); return { name: b.querySelector('[data-testid=selection-head]').textContent.trim(), corner: !!b.querySelector('[data-testid=item-corner]'), split: b.querySelector('[data-testid=item-split]')?.disabled !== false, dup: !!b.querySelector('[data-testid=item-duplicate]'), handles: document.querySelectorAll('[data-testid=track-item][data-item-id="${own.id}"] [data-testid^=item-handle]').length }`)
+    const bar = await app.evaluate(`const b = document.querySelector('[data-testid=item-bar]'); return { name: b.querySelector('[data-testid=selection-head]').textContent.trim(), corner: !!b.querySelector('[data-testid=item-corner], [data-for=item-corner]'), split: b.querySelector('[data-testid=item-split]')?.disabled !== false, dup: !!b.querySelector('[data-testid=item-duplicate], [data-for=item-duplicate]'), handles: document.querySelectorAll('[data-testid=track-item][data-item-id="${own.id}"] [data-testid^=item-handle]').length }`)
     check('Su barra: «Tu vídeo (trozo 2)», con «A una esquina», «Partir» desactivado y sin duplicar; su bloque, sin asas', bar.name === 'Tu vídeo (trozo 2)' && bar.corner && bar.split && !bar.dup && bar.handles === 0, JSON.stringify(bar))
     const keys = await app.evaluate('return window.__easyCut.shortcuts().filter((s) => s.enabled).map((s) => s.label)')
     check('Y sus teclas: Q y las marcas sí; P, D, M, E, T y R no', keys.includes('Q') && keys.includes('K') && !keys.includes('P') && !keys.includes('D') && !keys.includes('M') && !keys.includes('R'), keys.join(' '))
