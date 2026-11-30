@@ -36,6 +36,7 @@ import {
   setInOut,
   setItemFade,
   setMainMuted,
+  setMainHidden,
   setTrackMuted,
   soundSampleCount,
   type MediaInfo,
@@ -345,6 +346,36 @@ describe.sequential('pistas con ffmpeg real', () => {
     // Lo que queda es la música (220 Hz) que se cuela en el filtro de 440 Hz: la voz va a −21 dB sin silenciar.
     expect(voice).toBeLessThan(-60)
     expect(Math.abs(ding! - (starts.col! + 1500))).toBeLessThanOrEqual(40)
+  })
+
+  it('fila «Vídeo» oculta: la imagen de los trozos sale negra, los efectos encima y los trozos suenan', async () => {
+    const out = await exportVideo('fila-video-oculta', setMainHidden(project, true), 'libx264')
+    const h = starts.h!
+    // Fuera de los efectos, negro; dentro de la imagen verde (pista de efectos), verde.
+    const black = await averageColor(out, h + 2500, 900, 200)
+    const png = await averageColor(out, h + 2000, 256, 540)
+    const voice = rmsDb(await decode(out, 'bandpass=f=440:width_type=h:width=40,bandpass=f=440:width_type=h:width=40'), 2500, 4500)
+    console.log('Fila «Vídeo» oculta:', { black, png, voice: voice.toFixed(1) })
+    expect(near(black, [0, 0, 0], 6)).toBe(true)
+    expect(png[1]!).toBeGreaterThan(150)
+    expect(voice).toBeGreaterThan(-30)
+  })
+
+  it('pista de efectos silenciada: su vídeo se ve pero no suena', async () => {
+    // Un vídeo con su tono de 440 Hz como efecto (volumen 100 %) encima del trozo de color (330 Hz).
+    const c = starts.col!
+    const withFx = place({ ...project, tracks: [] }, item('fx-tono', 'effect', f.h, { defaults: { volume: 1, look: { mix: 'normal', box: { x: 0.25, y: 0.25, scale: 0.4 } } } }), 'effect', c + 500, 'Con sonido')
+    const loud = await exportVideo('efecto-con-sonido', withFx, 'libx264')
+    const quiet = await exportVideo('efecto-silenciado', setTrackMuted(withFx, 'Con sonido', true), 'libx264')
+    const band = 'bandpass=f=440:width_type=h:width=40,bandpass=f=440:width_type=h:width=40'
+    const loudDb = rmsDb(await decode(loud, band), c + 1500, c + 3500)
+    const quietDb = rmsDb(await decode(quiet, band), c + 1500, c + 3500)
+    // El efecto se sigue viendo (la carta de ajuste en su sitio, no el color liso del trozo).
+    const seen = await averageColor(quiet, c + 2000, 320, 180, 40)
+    console.log('Efecto silenciado:', { loudDb: loudDb.toFixed(1), quietDb: quietDb.toFixed(1), seen })
+    expect(loudDb).toBeGreaterThan(-30)
+    expect(quietDb).toBeLessThan(loudDb - 30)
+    expect(near(seen, [0x30, 0x50, 0x70], 12)).toBe(false)
   })
 
   it('«Solo el sonido» con pistas: los sonidos en su sitio y la duración exacta', async () => {
