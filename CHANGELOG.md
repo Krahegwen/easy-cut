@@ -10,6 +10,8 @@ Cada versión publicada, de la más nueva a la más antigua. La sección de una 
 - Los collages que ya tenías se abren convertidos así: cada vídeo en el mismo sitio, con su encuadre, su volumen y su movimiento.
 - Ya no están el botón «Collage» del pie de las pistas, la tecla C ni «Huecos».
 - La casilla «Para el collage» también se marca con el teclado (Tab e Intro).
+- **«Tamaño y sitio» como en cualquier editor:** al tirar de una esquina, la esquina contraria se queda quieta (antes crecía y encogía desde el centro).
+- Al mover un efecto o cambiarle el tamaño en la vista previa, **se pega** al centro y a los bordes y esquinas del vídeo, y a los bordes y el centro de lo demás que se ve en ese momento; mientras está pegado, una línea fina lo enseña. Con **Alt** mantenida se mueve libre, sin pegarse; en las pistas, Alt también deja arrastrar sin imán.
 
 ## [0.4.0] - 2026-11-26
 
