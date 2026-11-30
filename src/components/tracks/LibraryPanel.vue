@@ -617,10 +617,22 @@ function poolThumb(m: MediaEntry): string | null {
           </span>
           <span class="pool-buttons">
             <!-- Haciendo un collage, solo la casilla (lo demás se esconde para no confundir). -->
-            <label v-if="collagePick && collageable(m)" class="pool-check" data-testid="pool-collage-check">
-              <input type="checkbox" :checked="collagePick.includes(m.path)" :disabled="!collagePick.includes(m.path) && collagePick.length >= MAX_COLLAGE_CELLS" @change="toggleCollagePick(m.path)" />
+            <!-- Un botón (y no una casilla del navegador): así también se marca con Tab e Intro. -->
+            <button
+              v-if="collagePick && collageable(m)"
+              class="btn small pool-check"
+              :class="{ on: collagePick.includes(m.path) }"
+              type="button"
+              role="checkbox"
+              :aria-checked="collagePick.includes(m.path)"
+              :disabled="!collagePick.includes(m.path) && collagePick.length >= MAX_COLLAGE_CELLS"
+              :aria-label="`Para el collage: «${baseName(m.path)}»`"
+              data-testid="pool-collage-check"
+              @click="toggleCollagePick(m.path)"
+            >
+              <span class="box" aria-hidden="true"><AppIcon v-if="collagePick.includes(m.path)" name="check" :size="16" /></span>
               Para el collage
-            </label>
+            </button>
             <template v-else-if="collagePick" />
             <button v-else-if="isLost(m.path)" class="btn small primary" type="button" data-testid="pool-relink" @click="store.relink(m.path)">
               <AppIcon name="relink" />
@@ -1066,17 +1078,28 @@ function poolThumb(m: MediaEntry): string | null {
   gap: 8px;
 }
 .pool-check {
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
-  min-height: 36px;
   font-size: 14px;
   font-weight: 600;
-  cursor: pointer;
 }
-.pool-check input {
+.pool-check .box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 20px;
   height: 20px;
+  border-radius: 4px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+}
+.pool-check.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.pool-check.on .box {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
 }
 .pool-buttons {
   grid-area: buttons;
