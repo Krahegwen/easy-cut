@@ -1069,13 +1069,24 @@ watch(fullscreen, () => void nextTick(paintBackground))
 
 // ------------------------------------------------------------------ montaje
 
+/**
+ * Lo que ocupa el reproductor alrededor del escenario (márgenes y controles): «Tu vídeo» lo usa para ceñir el
+ * reproductor al marco del vídeo (sin franjas a los lados). No cambia con el ancho (los controles van en una línea).
+ */
+const chrome = ref({ width: 0, height: 0 })
 let observer: ResizeObserver | null = null
 onMounted(() => {
   observer = new ResizeObserver(() => {
     const el = stage.value
     if (el) stageSize.value = { width: el.clientWidth, height: el.clientHeight }
+    const r = root.value
+    if (el && r && !fullscreen.value) {
+      const next = { width: r.clientWidth - el.clientWidth, height: r.clientHeight - el.clientHeight }
+      if (next.width !== chrome.value.width || next.height !== chrome.value.height) chrome.value = next
+    }
   })
   if (stage.value) observer.observe(stage.value)
+  if (root.value) observer.observe(root.value)
   locateAt(0)
   void activate(false)
 })
@@ -1110,6 +1121,7 @@ defineExpose({
   toggleFullscreen,
   reviewRate,
   setReviewRate,
+  chrome,
 })
 </script>
 
@@ -1613,8 +1625,29 @@ defineExpose({
     display: none;
   }
 }
+/*
+ * Reproductor estrecho (en «Tu vídeo» se ciñe al marco, con un mínimo para los controles): «Reproducir» en icono y
+ * tecla (el nombre accesible lo dice) y el reloj más justo; la barra de posición nunca baja de lo que se puede usar.
+ */
+.controls > .position-bar {
+  min-width: 120px;
+}
+@container preview (max-width: 760px) {
+  .play span {
+    display: none;
+  }
+  .play {
+    min-width: 0;
+    padding: 0 14px;
+  }
+  .clock {
+    min-width: 0;
+    font-size: 15px;
+  }
+}
 /* A pantalla completa hay sitio (las consultas de contenedor siguen mirando la columna de «Tu vídeo»). */
-.player.is-fullscreen .review-label {
+.player.is-fullscreen .review-label,
+.player.is-fullscreen .play span {
   display: inline;
 }
 /* En «Tu vídeo» la vista previa se puede encoger (divisor): baja, los controles ocupan menos alto. */

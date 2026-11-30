@@ -65,6 +65,9 @@ import {
   type EffectLook,
   type LibraryAsset,
   type MediaInfo,
+  type MediaEntry,
+  DEFAULT_STILL_MS,
+  poolActions,
   type Project,
   type TrackItem,
   type SoundRow,
@@ -86,9 +89,23 @@ import type { LibraryStore } from './library'
 
 export type LibraryTab = 'sound' | 'effect' | 'computer'
 
+/** Lo que se arrastra desde la biblioteca: algo del catálogo o un fichero de «De mi ordenador». */
+export type LibraryDragSource = { type: 'asset'; asset: LibraryAsset } | { type: 'pool'; entry: MediaEntry }
+/** Dónde caería: en una pista (en ese instante) o en la fila «Vídeo» (en esa junta). */
+export type LibraryDropTarget = { type: 'track'; trackId: string; kind: TrackKind; atMs: number; guideMs: number | null } | { type: 'clips'; index: number }
+export interface LibraryDrag {
+  source: LibraryDragSource
+  name: string
+  x: number
+  y: number
+  /** Alt mantenida: sin imanes. */
+  alt?: boolean
+  /** null: ahí no vale. */
+  target: LibraryDropTarget | null
+}
+
 export function createTracksStore(editor: EditorStore, library: LibraryStore) {
   const selectedItemId = ref<string | null>(null)
-  const libraryOpen = ref(false)
   const libraryTab = ref<LibraryTab>('sound')
   /** Efecto que se está probando sobre el vídeo (sin ponerlo): se ve en la vista previa. */
   const trying = shallowRef<{ asset: LibraryAsset; path: string } | null>(null)
@@ -140,7 +157,7 @@ export function createTracksStore(editor: EditorStore, library: LibraryStore) {
   // ---------------------------------------------------------------- añadir
 
   /** «Poner aquí» desde la biblioteca: lo descarga (si hace falta) y lo pone en `atMs`. */
-  async function addAsset(asset: LibraryAsset, atMs: number): Promise<string | null> {
+  async function addAsset(asset: LibraryAsset, atMs: number, trackId?: string): Promise<string | null> {
     adding.value = asset.name
     try {
       await library.ensureAsset(asset)
@@ -160,12 +177,13 @@ export function createTracksStore(editor: EditorStore, library: LibraryStore) {
       hasAudio: asset.hasAudio,
       defaults: assetDefaults(asset),
     })
-    return place(item, asset.kind, atMs)
+    return place(item, asset.kind, atMs, trackId)
   }
 
-  function place(item: TrackItem, kind: TrackKind, atMs: number): string | null {
+  /** Lo pone en `atMs` (en la pista `trackId`, si se da: justo después de lo que haya si ahí no cabe). */
+  function place(item: TrackItem, kind: TrackKind, atMs: number, trackId?: string): string | null {
     const p = editor.history.value.present
-    const res = insertItem(p, item, kind, atMs, { id: newId('track') })
+    const res = insertItem(p, item, kind, atMs, { id: newId('track') }, trackId ? { trackId } : {})
     if (!res.ok) {
       reportInsertFailure(res.reason)
       return null
@@ -190,7 +208,7 @@ export function createTracksStore(editor: EditorStore, library: LibraryStore) {
    * «De mi ordenador» (o soltar/pegar ficheros en la vista de pistas): sonidos, vídeos e imágenes en
    * `atMs`, uno detrás de otro. Un solo paso de deshacer. Devuelve cuántos se han puesto.
    */
-  async function addFiles(paths: readonly string[], atMs: number, asKind?: TrackKind): Promise<number> {
+  async function addFiles(paths: readonly string[], atMs: number, asKind?: TrackKind, trackId?: string): Promise<number> {
     const usable = paths.filter(isTrackMediaPath)
     if (usable.length === 0) {
       if (paths.length > 0) editor.showToast('Eso no es un sonido, un vídeo ni una imagen.')
@@ -221,7 +239,7 @@ export function createTracksStore(editor: EditorStore, library: LibraryStore) {
           // Un vídeo puesto como efecto trae su sonido, pero callado (se sube en «Volumen»); un sonido, a su volumen.
           defaults: kind === 'effect' ? { volume: 0, look: { mix: 'normal', fit: info.isStill ? 'contain' : 'cover' } } : { volume: 1 },
         })
-        const res = insertItem(p, item, kind, at, { id: newId('track') })
+        const res = insertItem(p, item, kind, at, { id: newId('track') }, trackId ? { trackId } : {})
         if (!res.ok) {
           failed.push(baseName(path))
           continue
@@ -716,18 +734,98 @@ export function createTracksStore(editor: EditorStore, library: LibraryStore) {
     return pieces.length
   }
 
-  // ---------------------------------------------------------------- biblioteca
+  // ---------------------------------------------------------------- arrastrar desde la biblioteca
 
-  function openLibrary(tab?: LibraryTab) {
-    if (tab) libraryTab.value = tab
-    libraryOpen.value = true
-    void library.refreshStatus()
-    void library.refreshCatalog()
+  /**
+   * Lo que se está arrastrando desde la biblioteca (con eventos de puntero, no el arrastre HTML5): qué es, dónde va
+   * el puntero y dónde caería (lo calcula la vista de pistas: `target`). Al soltar, `dropLibraryDrag`.
+   */
+  const libraryDrag = shallowRef<LibraryDrag | null>(null)
+
+  /** A qué filas puede ir lo arrastrado: pistas de sonido, de efectos o la fila «Vídeo» (como trozo). */
+  function dragRows(source: LibraryDragSource): { sound: boolean; effect: boolean; clip: boolean } {
+    if (source.type === 'asset') return { sound: source.asset.kind === 'sound', effect: source.asset.kind === 'effect', clip: false }
+    return poolActions(source.entry)
   }
 
-  function closeLibrary() {
-    libraryOpen.value = false
-    trying.value = null
+  /** Lo que dura en las pistas lo arrastrado (para los imanes y la sombra de dónde cae). */
+  function dragLengthMs(source: LibraryDragSource): number {
+    if (source.type === 'asset') {
+      const a = source.asset
+      const d = assetDefaults(a)
+      if (a.still || d.repeat) return d.durationMs ?? Math.max(DEFAULT_STILL_MS, a.durationMs)
+      return a.durationMs
+    }
+    return source.entry.kind === 'image' ? DEFAULT_STILL_MS : source.entry.durationMs
+  }
+
+  function startLibraryDrag(source: LibraryDragSource, x: number, y: number) {
+    libraryDrag.value = { source, name: source.type === 'asset' ? source.asset.name : baseName(source.entry.path), x, y, target: null }
+  }
+  function moveLibraryDrag(x: number, y: number, alt: boolean) {
+    const d = libraryDrag.value
+    if (d) libraryDrag.value = { ...d, x, y, alt }
+  }
+  function cancelLibraryDrag() {
+    libraryDrag.value = null
+  }
+
+  /** Suelta lo arrastrado donde dice `target` (si vale): un paso de deshacer, como «Poner aquí». */
+  async function dropLibraryDrag(): Promise<boolean> {
+    const d = libraryDrag.value
+    libraryDrag.value = null
+    const t = d?.target
+    if (!d || !t) return false
+    const src = d.source
+    if (t.type === 'track') {
+      if (src.type === 'asset') return (await addAsset(src.asset, t.atMs, t.trackId)) !== null
+      return (await addFiles([src.entry.path], t.atMs, t.kind, t.trackId)) > 0
+    }
+    if (src.type !== 'pool') return false
+    const before = new Set(editor.history.value.present.clips.map((c) => c.id))
+    const res = await editor.addClipsFromPaths([src.entry.path], { at: t.index })
+    const added = editor.history.value.present.clips.findIndex((c) => !before.has(c.id))
+    if (res.added === 0 || added < 0) {
+      editor.showToast(`No he podido leer «${baseName(src.entry.path)}».`)
+      return false
+    }
+    selectedItemId.value = null
+    editor.select(editor.history.value.present.clips[added]!.id)
+    editor.showToast(`Puesto como trozo ${added + 1}.`, { label: 'Deshacer', run: editor.undo })
+    return true
+  }
+
+  // ---------------------------------------------------------------- biblioteca
+
+  /**
+   * Soltar ficheros sobre la biblioteca: se traen a «De mi ordenador» sin ponerlos en el vídeo (se ve esa pestaña y
+   * un aviso de cuántos). Devuelve cuántos se han podido leer.
+   */
+  async function bringToPool(paths: readonly string[]): Promise<number> {
+    const usable = paths.filter(isTrackMediaPath)
+    if (usable.length === 0) {
+      if (paths.length > 0) editor.showToast('Eso no es un sonido, un vídeo ni una imagen.')
+      return 0
+    }
+    adding.value = usable.length === 1 ? baseName(usable[0]!) : `${usable.length} ficheros`
+    const infos: MediaInfo[] = []
+    const failed: string[] = []
+    for (const path of usable) {
+      try {
+        infos.push((await probeForTracks(path)).info)
+      } catch (e) {
+        console.warn('[easy-cut] no se ha podido leer para «De mi ordenador»', path, e)
+        failed.push(baseName(path))
+      }
+    }
+    adding.value = null
+    editor.addToPool(infos)
+    if (infos.length) libraryTab.value = 'computer'
+    const n = infos.length
+    const msg = n === 0 ? '' : n === 1 ? 'Traído a «De mi ordenador» (aún no está en el vídeo).' : `${n} ficheros traídos a «De mi ordenador» (aún no están en el vídeo).`
+    const bad = failed.length ? `No he podido leer: ${failed.join(', ')}.` : ''
+    editor.showToast([msg, bad].filter(Boolean).join(' '))
+    return n
   }
 
   /** «Probar sobre mi vídeo»: el efecto se ve en la vista previa (sin ponerlo); otra vez lo quita. */
@@ -748,7 +846,6 @@ export function createTracksStore(editor: EditorStore, library: LibraryStore) {
     selectedItemId,
     selectedItem,
     hasTracks,
-    libraryOpen,
     libraryTab,
     trying,
     boxEditing,
@@ -803,8 +900,14 @@ export function createTracksStore(editor: EditorStore, library: LibraryStore) {
     previewClipTrim,
     trimClipAt,
     splitClipAt,
-    openLibrary,
-    closeLibrary,
+    bringToPool,
+    libraryDrag,
+    dragRows,
+    dragLengthMs,
+    startLibraryDrag,
+    moveLibraryDrag,
+    cancelLibraryDrag,
+    dropLibraryDrag,
     tryEffect,
   }
 }

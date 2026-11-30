@@ -26,15 +26,22 @@ import TrimView from './views/TrimView.vue'
 const hovering = ref(false)
 const hoverPoint = ref<DropPoint | null>(null)
 /**
- * En «Tu vídeo», ¿lo soltado va a las pistas? Sí con la biblioteca abierta o encima de una pista de sonido o de
- * efectos (o de su cabecera, o del pie para crear pistas); en el resto (la vista previa, la fila «Vídeo»…),
- * se añade al final como trozos.
+ * En «Tu vídeo», ¿dónde va lo soltado? Encima de una pista de sonido o de efectos (o de su cabecera, o del pie para
+ * crear pistas), a las pistas, en la línea; encima de la biblioteca, a «De mi ordenador» (sin ponerlo en el vídeo);
+ * en el resto (la vista previa, la fila «Vídeo»…), al final como trozos.
  */
-function toTracks(at: DropPoint | null | undefined): boolean {
-  if (tracks.libraryOpen.value) return true
-  if (!at) return false
+type DropTarget = 'tracks' | 'pool' | 'clips'
+function dropTarget(at: DropPoint | null | undefined): DropTarget {
+  if (!at) return 'clips'
   const el = document.elementFromPoint(at.x, at.y)
-  return !!el?.closest('[data-testid=track-row], [data-testid=track-header], [data-testid=add-track-row]')
+  if (el?.closest('[data-testid=track-row], [data-testid=track-header], [data-testid=add-track-row]')) return 'tracks'
+  if (el?.closest('[data-testid=library-panel]')) return 'pool'
+  return 'clips'
+}
+const DROP_HINTS: Record<DropTarget, string> = {
+  tracks: 'Suelta aquí los sonidos, vídeos o imágenes para ponerlos en las pistas, donde está la línea',
+  pool: 'Suéltalos aquí para tenerlos a mano en «De mi ordenador» (aún no se ponen en el vídeo)',
+  clips: 'Suelta los vídeos o sonidos para añadirlos al final de tu vídeo (encima de las pistas, van a las pistas; encima de la biblioteca, a «De mi ordenador»)',
 }
 
 let stopDrop: (() => void) | null = null
@@ -47,8 +54,9 @@ onMounted(() => {
   stopDrop = store.bridge.onFilesDropped({
     onDrop: (paths, at) => {
       const screen = store.screen.value
-      // Encima de las pistas (o con la biblioteca abierta), lo que se suelta va a las pistas, donde está la línea.
-      if (screen === 'editor' && toTracks(at)) void tracks.addFiles(paths, tracks.playheadMs.value)
+      const target = screen === 'editor' ? dropTarget(at) : 'clips'
+      if (target === 'tracks') void tracks.addFiles(paths, tracks.playheadMs.value)
+      else if (target === 'pool') void tracks.bringToPool(paths)
       else if (screen === 'pick' || screen === 'editor') void addVideos(paths)
       else if (screen === 'home') {
         store.startNewProject()
@@ -87,8 +95,8 @@ onBeforeUnmount(() => {
   <TeleprompterView v-else-if="store.screen.value === 'teleprompter'" />
   <TrimView v-else-if="store.screen.value === 'trim'" />
 
-  <div v-if="hovering && store.screen.value === 'editor'" class="drop-hint" :class="{ tracks: toTracks(hoverPoint) }" data-testid="drop-hint">
-    {{ toTracks(hoverPoint) ? 'Suelta aquí los sonidos, vídeos o imágenes para ponerlos en las pistas, donde está la línea' : 'Suelta los vídeos o sonidos para añadirlos al final de tu vídeo (encima de las pistas de sonidos o efectos, van a las pistas)' }}
+  <div v-if="hovering && store.screen.value === 'editor'" class="drop-hint" :class="dropTarget(hoverPoint)" :data-target="dropTarget(hoverPoint)" data-testid="drop-hint">
+    {{ DROP_HINTS[dropTarget(hoverPoint)] }}
   </div>
   <PreparingOverlay />
   <ToastBar />
@@ -119,7 +127,8 @@ onBeforeUnmount(() => {
   z-index: 45;
   pointer-events: none;
 }
-.drop-hint.tracks {
+.drop-hint.tracks,
+.drop-hint.pool {
   border-color: #7b56b0;
   background: rgb(243 237 250 / 0.96);
   color: #5b3590;

@@ -43,6 +43,7 @@ import {
   setItemVolume,
   setMainMuted,
   setMainHidden,
+  nearestJoinIndex,
   setTrackHidden,
   setTrackMuted,
   snapMove,
@@ -507,5 +508,16 @@ describe('guardar y leer (versión 3)', () => {
     const exported = projectTiming(p, [10_000, 10_000, 10_000])
     expect(resolveTracks(p, exported)[0]!.startMs).toBe(21_000)
     expect(resolveTracks(p)[0]!.startMs).toBe(20_990)
+  })
+})
+
+describe('soltar un trozo en la fila «Vídeo»', () => {
+  it('va a la junta más cercana', () => {
+    const timing = { starts: [0, 4000, 10_000], totalMs: 12_000 }
+    expect(nearestJoinIndex(timing, 500)).toBe(0)
+    expect(nearestJoinIndex(timing, 2600)).toBe(1)
+    expect(nearestJoinIndex(timing, 9000)).toBe(2)
+    expect(nearestJoinIndex(timing, 11_500)).toBe(3)
+    expect(nearestJoinIndex({ starts: [], totalMs: 0 }, 300)).toBe(0)
   })
 })

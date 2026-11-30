@@ -788,6 +788,19 @@ export function snapMove(points: readonly number[], startMs: number, lengthMs: n
   return dStart <= dEnd ? byStart : { timeMs: byEnd.timeMs - lengthMs, guideMs: byEnd.guideMs }
 }
 
+/**
+ * La junta entre trozos más cercana a `atMs` (0 = antes del primero, n = detrás del último): dónde se mete un trozo
+ * que se suelta en la fila «Vídeo». Con solape, la junta está donde empieza el que entra.
+ */
+export function nearestJoinIndex(timing: Pick<ProjectTiming, 'starts' | 'totalMs'>, atMs: number): number {
+  const bounds = [...timing.starts, timing.totalMs]
+  let best = 0
+  bounds.forEach((b, k) => {
+    if (Math.abs(b - atMs) < Math.abs(bounds[best]! - atMs)) best = k
+  })
+  return best
+}
+
 // ---------------------------------------------------------------------------
 // Tamaño y sitio con marcas (ver keyframes.ts)
 

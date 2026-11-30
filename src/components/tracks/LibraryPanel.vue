@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// «Añadir sonidos y efectos»: la biblioteca (Sonidos / Efectos, por categorías y con buscador) y «De mi
-// ordenador». Se prueba antes de poner: los sonidos suenan con su botón o dejando el ratón un momento encima
+// «Biblioteca», siempre a la derecha de la vista previa en «Tu vídeo»: Sonidos / Efectos (por categorías y con
+// buscador, al que lleva la B) y «De mi ordenador». Se prueba antes de poner: los sonidos suenan con su botón o dejando el ratón un momento encima
 // (src/lib/hover-preview.ts); los efectos se mueven en su tarjeta con el ratón encima o el foco (quietos si no)
 // y, con «Probar sobre mi vídeo», en la vista previa. «Poner aquí» lo pone donde está la línea.
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   baseName,
   countByCategory,
@@ -31,6 +31,7 @@ import { LAYER_PRIORITY } from '../../lib/shortcuts'
 import { CancelledError } from '../../native/bridge'
 import { useShortcuts } from '../../lib/use-shortcuts'
 import { library, store, tracks } from '../../store'
+import type { LibraryDragSource } from '../../store/tracks'
 import AppIcon from '../AppIcon.vue'
 import type { IconName } from '../icons'
 import KeyHint from '../KeyHint.vue'
@@ -307,28 +308,30 @@ async function put(a: LibraryAsset) {
   await tracks.addAsset(a, tracks.playheadMs.value)
 }
 
-function close() {
-  hover.release()
-  stopSound()
-  tracks.closeLibrary()
-}
-
 const searchInput = ref<HTMLInputElement | null>(null)
+
+/** B (o /): al buscador. En «De mi ordenador» no hay buscador: se pasa a «Sonidos». */
+async function focusSearch() {
+  if (tab.value === 'computer') {
+    tracks.libraryTab.value = 'sound'
+    await nextTick()
+  }
+  searchInput.value?.focus()
+  searchInput.value?.select()
+}
 
 useShortcuts({
   id: 'library',
   title: 'Biblioteca',
   priority: LAYER_PRIORITY.overlay,
-  active: () => tracks.libraryOpen.value && !creditsOpen.value,
-  shortcuts: () => [
-    { id: 'library-close', keys: ['Escape'], label: 'Esc', description: 'cerrar la biblioteca', run: close },
-    { id: 'library-search', keys: ['/'], label: '/', description: 'buscar', run: () => searchInput.value?.focus() },
-  ],
+  active: () => !creditsOpen.value,
+  shortcuts: () => [{ id: 'library-search', keys: ['/'], label: '/', description: 'buscar en la biblioteca', run: () => void focusSearch() }],
 })
 
 onBeforeUnmount(() => {
   hover.release()
   stopSound()
+  stopCardDrag()
 })
 
 function progressOf(a: LibraryAsset): number | null {
@@ -402,19 +405,69 @@ watch(
 function poolThumb(m: MediaEntry): string | null {
   return isLost(m.path) ? null : (poolThumbs.value[m.path] ?? null)
 }
+
+// ------------------------------------------------------------------ arrastrar a las pistas
+
+/**
+ * Coger una tarjeta y soltarla en una pista (o en la fila «Vídeo», si puede ser un trozo): con eventos de puntero
+ * (con `dragDropEnabled` de Tauri el arrastre HTML5 no es fiable). Unos píxeles de margen para que un clic no sea
+ * un arrastre; tras soltar, el clic que llega después no pulsa nada. «Poner aquí» y los botones siguen.
+ */
+const DRAG_PX = 6
+let pending: { source: LibraryDragSource; x: number; y: number } | null = null
+function cardDown(source: LibraryDragSource, e: PointerEvent) {
+  if (e.button !== 0 || collagePick.value) return
+  if ((e.target as HTMLElement).closest('input, select, textarea')) return
+  pending = { source, x: e.clientX, y: e.clientY }
+  window.addEventListener('pointermove', cardMove)
+  window.addEventListener('pointerup', cardUp)
+  window.addEventListener('pointercancel', cardCancel)
+}
+function cardMove(e: PointerEvent) {
+  const p = pending
+  if (!p) return
+  if (!tracks.libraryDrag.value) {
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_PX) return
+    hover.release()
+    stopSound()
+    tracks.startLibraryDrag(p.source, e.clientX, e.clientY)
+    document.body.classList.add('library-dragging')
+  }
+  e.preventDefault()
+  tracks.moveLibraryDrag(e.clientX, e.clientY, e.altKey)
+}
+function stopCardDrag() {
+  pending = null
+  document.body.classList.remove('library-dragging')
+  window.removeEventListener('pointermove', cardMove)
+  window.removeEventListener('pointerup', cardUp)
+  window.removeEventListener('pointercancel', cardCancel)
+}
+function swallowClick(e: MouseEvent) {
+  e.stopPropagation()
+  e.preventDefault()
+}
+function cardUp() {
+  const dragging = !!tracks.libraryDrag.value
+  stopCardDrag()
+  if (!dragging) return
+  // El clic que el navegador manda al soltar sobre la misma tarjeta no debe pulsar su botón.
+  window.addEventListener('click', swallowClick, { capture: true, once: true })
+  window.setTimeout(() => window.removeEventListener('click', swallowClick, { capture: true }), 0)
+  void tracks.dropLibraryDrag()
+}
+function cardCancel() {
+  stopCardDrag()
+  tracks.cancelLibraryDrag()
+}
+
+defineExpose({ focusSearch })
 </script>
 
 <template>
-  <aside class="library" data-testid="library-panel" aria-label="Añadir sonidos y efectos">
-    <header class="head">
-      <h2><AppIcon name="library" /> Añadir sonidos y efectos</h2>
-      <button class="btn quiet small" type="button" data-testid="library-close" @click="close">
-        <AppIcon name="close" />
-        Cerrar
-        <KeyHint k="Esc" />
-      </button>
-    </header>
-    <div class="tabs" role="tablist" aria-label="Qué añadir">
+  <aside class="library" data-testid="library-panel" aria-label="Biblioteca">
+    <div class="tabs" role="tablist" aria-label="Biblioteca">
+      <h2 class="lib-title"><AppIcon name="library" :size="20" /> Biblioteca</h2>
       <button role="tab" :aria-selected="tab === 'sound'" class="tab" :class="{ on: tab === 'sound' }" type="button" data-testid="library-tab-sounds" @click="tracks.libraryTab.value = 'sound'">
         <AppIcon name="sound" :size="20" /> Sonidos
       </button>
@@ -431,6 +484,7 @@ function poolThumb(m: MediaEntry): string | null {
         <label class="search">
           <AppIcon name="search" :size="20" />
           <input ref="searchInput" v-model="query" type="search" spellcheck="false" autocomplete="off" :placeholder="tab === 'sound' ? 'Buscar: aplausos, campana…' : 'Buscar: luz, nieve, confeti…'" aria-label="Buscar en la biblioteca" data-testid="library-search" />
+          <KeyHint k="B" />
         </label>
         <!-- Con una docena de categorías, unos botones ocuparían media biblioteca: un desplegable con su contador. -->
         <label class="category" :class="{ on: category !== null }">
@@ -458,6 +512,7 @@ function poolThumb(m: MediaEntry): string | null {
           :data-asset-id="a.id"
           :data-moving="isMoving(a.id) ? '1' : '0'"
           data-testid="library-asset"
+          @pointerdown="cardDown({ type: 'asset', asset: a }, $event)"
           @pointerenter="onEnter($event, a.kind === 'sound' ? assetKey(a) : `fx:${a.id}`)"
           @pointerleave="onLeave($event, a.kind === 'sound' ? assetKey(a) : `fx:${a.id}`)"
           @focusin="onFocusIn(a)"
@@ -578,6 +633,7 @@ function poolThumb(m: MediaEntry): string | null {
           :data-kind="m.kind"
           :data-uses="usesOf(m.path)"
           data-testid="pool-item"
+          @pointerdown="!isLost(m.path) && cardDown({ type: 'pool', entry: m }, $event)"
           @pointerenter="onEnter($event, poolKey(m))"
           @pointerleave="onLeave($event, poolKey(m))"
         >
@@ -679,18 +735,15 @@ function poolThumb(m: MediaEntry): string | null {
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
-.head {
+.lib-title {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 8px 4px 14px;
-}
-.head h2 {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 18px;
+  gap: 6px;
+  margin-right: auto;
+  padding: 0 8px 0 4px;
+  font-size: 17px;
+  white-space: nowrap;
+  color: var(--text);
 }
 .btn.small {
   min-height: 40px;
@@ -700,6 +753,7 @@ function poolThumb(m: MediaEntry): string | null {
 }
 .tabs {
   display: flex;
+  align-items: center;
   gap: 4px;
   padding: 4px 10px 0;
   border-bottom: 1px solid var(--border);
@@ -1147,11 +1201,14 @@ function poolThumb(m: MediaEntry): string | null {
   white-space: nowrap;
 }
 /* Panel estrecho (ventana de 1100 px): todo un poco más compacto para que quepa en una línea. */
-@container (max-width: 440px) {
-  .head h2 {
-    font-size: 16.5px;
-    white-space: nowrap;
+@container (max-width: 520px) {
+  .lib-title {
+    font-size: 0;
+    gap: 0;
+    padding: 0 4px 0 2px;
   }
+}
+@container (max-width: 440px) {
   .tabs {
     gap: 0;
     padding: 4px 6px 0;
@@ -1181,10 +1238,6 @@ function poolThumb(m: MediaEntry): string | null {
  * se aprieta para dejar sitio a la lista: buscador y categoría en una sola fila, y menos aire.
  */
 @media (max-height: 860px) {
-  .head {
-    padding-top: 4px;
-    padding-bottom: 0;
-  }
   .btn.small {
     min-height: 36px;
   }

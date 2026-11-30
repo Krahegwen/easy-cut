@@ -324,6 +324,23 @@ export function createEditorStore(bridge: NativeBridge, options: EditorStoreOpti
       if (next !== p) history.value = replaceState(history.value, next)
     }
   }
+  /**
+   * Trae ficheros a «De mi ordenador» sin ponerlos en el vídeo (soltarlos sobre la biblioteca). Como el resto de la
+   * lista, no se deshace. Devuelve cuántos son nuevos en la lista.
+   */
+  function addToPool(infos: readonly MediaInfo[]): number {
+    let p = history.value.present
+    let added = 0
+    for (const info of infos) {
+      media.value = { ...media.value, [info.path]: info }
+      setMissing(info.path, false)
+      if (!p.media.some((m) => m.path === info.path)) added++
+      p = upsertMediaEntry(p, info)
+    }
+    if (p !== history.value.present) history.value = replaceState(history.value, p)
+    return added
+  }
+
   function setMissing(path: string, value: boolean) {
     if (!!missing.value[path] === value) return
     const next = { ...missing.value }
@@ -338,7 +355,7 @@ export function createEditorStore(bridge: NativeBridge, options: EditorStoreOpti
    * Si el vídeo estaba vacío, la forma pasa a ser la de la mayoría de los que tienen imagen.
    * Un solo paso de deshacer.
    */
-  async function addClipsFromPaths(paths: readonly string[]): Promise<{ added: number; failed: PreparingItem[] }> {
+  async function addClipsFromPaths(paths: readonly string[], options: { at?: number } = {}): Promise<{ added: number; failed: PreparingItem[] }> {
     const items: PreparingItem[] = paths.map((path) => ({ path, name: baseName(path), status: 'pending' }))
     preparing.value = items
     isPreparing.value = true
@@ -372,10 +389,12 @@ export function createEditorStore(bridge: NativeBridge, options: EditorStoreOpti
       const wasEmpty = p.clips.length === 0
       if (wasEmpty) p = { ...p, aspect: dominantAspect(ok) }
       const firstNewId: string[] = []
+      // Al final o, con `at`, en esa junta (soltar algo de la biblioteca en la fila «Vídeo»).
+      let at = options.at ?? p.clips.length
       for (const info of ok) {
         const clip = createClip(info)
         firstNewId.push(clip.id)
-        p = addClip(p, clip)
+        p = addClip(p, clip, at++)
       }
       commit(p)
       if (wasEmpty || !selectedClipId.value) selectedClipId.value = firstNewId[0] ?? null
@@ -1285,6 +1304,7 @@ export function createEditorStore(bridge: NativeBridge, options: EditorStoreOpti
     missingItems,
     coverMissing,
     setMedia,
+    addToPool,
     setMissing,
     visibleClip,
     bridge,

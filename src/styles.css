@@ -230,3 +230,10 @@ button {
     font-size: 18px;
   }
 }
+
+/* Mientras se arrastra algo de la biblioteca a las pistas: sin seleccionar texto, con la mano cerrada. */
+body.library-dragging,
+body.library-dragging * {
+  user-select: none;
+  cursor: grabbing !important;
+}
