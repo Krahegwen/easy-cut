@@ -468,7 +468,8 @@ function itemMove(e: PointerEvent) {
   if (!d.active) return
   const t0 = performance.now()
   const base = store.history.value.present
-  const points = snapPoints(base, props.playheadMs, d.id)
+  // Con Alt mantenida, sin imán (como en «Tamaño y sitio»).
+  const points = e.altKey ? [] : snapPoints(base, props.playheadMs, d.id)
   const threshold = ms(9)
   const dms = ms(e.clientX - d.startX)
   if (d.mode === 'move') {

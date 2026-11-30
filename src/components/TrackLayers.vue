@@ -5,7 +5,9 @@
 // efectos son <video>/<img> colocados sobre el marco (mix-blend-mode: screen para «Como luz»), con su
 // transparencia y sus suaves. Silenciar u ocultar una pista se nota al momento. Con «Tamaño y sitio», el efecto
 // elegido se mueve y se cambia de tamaño arrastrando sobre la vista previa: el valor de ESE instante (con marcas,
-// el de la marca de la línea, que se crea si no la hay). Los efectos con marcas viajan de una a otra: el mismo
+// el de la marca de la línea, que se crea si no la hay). Al tirar de una esquina, la contraria se queda quieta; al
+// mover o cambiar el tamaño, se pega al marco y a lo demás que se ve, con una guía (con Alt, sin imán; box-drag.ts).
+// Los efectos con marcas viajan de una a otra: el mismo
 // cálculo que al guardar (boxAt), en cada fotograma, con `transform` (translate + scale) sobre su recuadro a tamaño
 // 1. Con «Repasar más rápido» (`rate`), todo suena y se mueve a ese factor (playbackRate), como el reloj del montaje.
 // Un efecto con forma propia (los vídeos de un collage) es un recuadro de esa forma con el fichero dentro con
@@ -17,6 +19,13 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   audibleOrVisible,
   boxAt,
+  BOX_SNAP_PX,
+  boxSnapLines,
+  dragMoveBox,
+  dragResizeBox,
+  type BoxCorner,
+  type BoxSnap,
+  type BoxSnapLines,
   needsEffectProxy,
   COVER_DRIFT_TOLERANCE_MS,
   visibleMarks,
@@ -24,10 +33,7 @@ import {
   itemFadeAt,
   itemLengthMs,
   itemSourceTimeAt,
-  MAX_EFFECT_SCALE,
   mediaRate,
-  MIN_EFFECT_SCALE,
-  moveEffectBox,
   projectTiming,
   resolveTracks,
   type EffectBox,
@@ -355,7 +361,22 @@ const editRect = computed(() => {
   return { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` }
 })
 
-let drag: { mode: 'move' | 'scale'; x: number; y: number; box: EffectLook['box']; cx: number; cy: number; dist: number; local: number } | null = null
+let drag: {
+  corner: BoxCorner | null
+  x: number
+  y: number
+  box: EffectBox
+  /** El recuadro a tamaño 1 (px del marco). */
+  size1: { width: number; height: number }
+  /** Píxeles del marco por píxel de pantalla. */
+  perScreenPx: number
+  /** Las líneas del imán (las de lo demás no cambian mientras se arrastra: el instante es el mismo). */
+  lines: BoxSnapLines
+  local: number
+} | null = null
+
+/** Las guías del imán mientras está pegado (px del marco). */
+const guides = ref<BoxSnapLines>({ xs: [], ys: [] })
 
 /** Las marcas que se ven, en la vista previa mientras se edita: dónde estará en cada una (con su número). */
 const markDots = computed(() => {
@@ -371,7 +392,22 @@ const markDots = computed(() => {
   }))
 })
 
-function boxDown(mode: 'move' | 'scale', e: PointerEvent) {
+/** Lo demás que se ve en este instante (efectos y «Tu vídeo» de un trozo), para el imán: su recuadro en px. */
+function otherRects(selectedItemId: string) {
+  const t = props.currentMs
+  const W = props.frameWidth
+  const H = props.frameHeight
+  return audibleOrVisible(resolveTracks(props.project, projectTiming(props.project)))
+    .filter((r) => r.track.kind === 'effect' && r.item.id !== selectedItemId && r.item.look && isActive(r, t))
+    .filter((r) => r.item.source.type === 'clip' || pathOf(r.item) !== null)
+    .map((r) => {
+      const m = mediaSize(r.item)
+      const look = r.item.look!
+      return effectRect({ ...look, box: boxAt(look, t - r.startMs) }, m.width, m.height, W, H)
+    })
+}
+
+function boxDown(corner: BoxCorner | null, e: PointerEvent) {
   const r = selectedEffect.value
   if (!r || e.button !== 0) return
   e.preventDefault()
@@ -380,29 +416,42 @@ function boxDown(mode: 'move' | 'scale', e: PointerEvent) {
   const rect = host.getBoundingClientRect()
   // Se edita el valor de este instante (con marcas, el de la marca de la línea; si no la hay, se crea).
   const local = localOf(r)
-  const box = boxAt(r.item.look!, local)
-  const cx = rect.left + box.x * props.frameWidth
-  const cy = rect.top + box.y * props.frameHeight
-  drag = { mode, x: e.clientX, y: e.clientY, box: { ...box }, cx, cy, dist: Math.max(8, Math.hypot(e.clientX - cx, e.clientY - cy)), local }
+  const look = r.item.look!
+  const box = boxAt(look, local)
+  const m = mediaSize(r.item)
+  const one = effectRect({ ...look, box: { x: 0.5, y: 0.5, scale: 1 } }, m.width, m.height, props.frameWidth, props.frameHeight)
+  drag = {
+    corner,
+    x: e.clientX,
+    y: e.clientY,
+    box: { ...box },
+    size1: { width: one.width, height: one.height },
+    perScreenPx: props.frameWidth / Math.max(1, rect.width),
+    lines: boxSnapLines({ width: props.frameWidth, height: props.frameHeight }, otherRects(r.item.id)),
+    local,
+  }
   ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
 }
 
 function boxMove(e: PointerEvent) {
   const r = selectedEffect.value
   if (!drag || !r) return
-  if (drag.mode === 'move') {
-    tracks.previewBoxAt(r.item.id, drag.local, moveEffectBox(drag.box, props.frameWidth, props.frameHeight, e.clientX - drag.x, e.clientY - drag.y))
-  } else {
-    // El tamaño sigue a la distancia del puntero al centro.
-    const k = Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) / drag.dist
-    const scale = Math.min(MAX_EFFECT_SCALE, Math.max(MIN_EFFECT_SCALE, Math.round(drag.box.scale * k * 100) / 100))
-    tracks.previewBoxAt(r.item.id, drag.local, { ...drag.box, scale })
-  }
+  const k = drag.perScreenPx
+  const dx = (e.clientX - drag.x) * k
+  const dy = (e.clientY - drag.y) * k
+  const frame = { width: props.frameWidth, height: props.frameHeight }
+  // Con Alt mantenida, sin imán (como en las pistas).
+  const snap: BoxSnap | null = e.altKey ? null : { lines: drag.lines, threshold: BOX_SNAP_PX * k }
+  // Mover: el centro con el puntero. Una esquina: cambia el tamaño con la contraria quieta.
+  const res = drag.corner ? dragResizeBox(drag.box, drag.size1, frame, drag.corner, dx, dy, snap) : dragMoveBox(drag.box, drag.size1, frame, dx, dy, snap)
+  guides.value = res.guides
+  tracks.previewBoxAt(r.item.id, drag.local, res.box)
 }
 
 function boxUp() {
   if (!drag) return
   drag = null
+  guides.value = { xs: [], ys: [] }
   store.commitPreview()
 }
 
@@ -486,12 +535,16 @@ function lengthOf(r: ResolvedItem): number {
       data-testid="mark-dot"
       aria-hidden="true"
     >{{ d.n }}</span>
+    <template v-if="editRect">
+      <span v-for="x in guides.xs" :key="`gx${x}`" class="snap-guide v" :style="{ left: `${x}px` }" data-testid="box-guide" :data-axis="'x'" :data-at="x" aria-hidden="true" />
+      <span v-for="y in guides.ys" :key="`gy${y}`" class="snap-guide h" :style="{ top: `${y}px` }" data-testid="box-guide" :data-axis="'y'" :data-at="y" aria-hidden="true" />
+    </template>
     <div
       v-if="editRect"
       class="box-editor"
       :style="editRect"
       data-testid="box-editor"
-      @pointerdown="boxDown('move', $event)"
+      @pointerdown="boxDown(null, $event)"
       @pointermove="boxMove"
       @pointerup="boxUp"
       @pointercancel="boxUp"
@@ -502,7 +555,8 @@ function lengthOf(r: ResolvedItem): number {
         class="handle"
         :class="corner"
         :data-testid="`box-handle-${corner}`"
-        @pointerdown="boxDown('scale', $event)"
+        :data-corner="corner"
+        @pointerdown="boxDown(corner as BoxCorner, $event)"
         @pointermove="boxMove"
         @pointerup="boxUp"
         @pointercancel="boxUp"
@@ -557,6 +611,25 @@ function lengthOf(r: ResolvedItem): number {
     0 0 0 9999px rgb(0 0 0 / 0.18);
   cursor: move;
   touch-action: none;
+}
+.snap-guide {
+  position: absolute;
+  z-index: 42;
+  pointer-events: none;
+  background: #ff4fd8;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+.snap-guide.v {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  margin-left: -0.5px;
+}
+.snap-guide.h {
+  left: 0;
+  right: 0;
+  height: 1px;
+  margin-top: -0.5px;
 }
 .handle {
   position: absolute;

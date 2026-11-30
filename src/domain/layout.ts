@@ -242,15 +242,6 @@ export function fullFrameBox(shape: Pick<EffectShape, 'width' | 'height'> | null
 }
 
 /**
- * Tamaño y sitio nuevos al arrastrar un efecto dx/dy píxeles (en un marco de frameWidth × frameHeight):
- * su centro se mueve con el puntero, sin salirse del todo del marco.
- */
-export function moveEffectBox(box: EffectBox, frameWidth: number, frameHeight: number, dx: number, dy: number): EffectBox {
-  const clamp = (v: number) => Math.min(1, Math.max(0, v))
-  return { ...box, x: clamp(box.x + dx / Math.max(1, frameWidth)), y: clamp(box.y + dy / Math.max(1, frameHeight)) }
-}
-
-/**
  * Nuevo desplazamiento al arrastrar la imagen dx/dy píxeles (en el marco).
  * Arrastrar a la derecha enseña lo que hay a la izquierda (el offset baja).
  */
