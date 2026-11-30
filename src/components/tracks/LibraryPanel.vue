@@ -14,7 +14,10 @@ import {
   mediaUsage,
   NO_USAGE,
   poolActions,
+  ASPECT_VALUES,
+  layoutsFor,
   MAX_COLLAGE_CELLS,
+  MIN_COLLAGE_CELLS,
   poolForDisplay,
   searchLibrary,
   usageTotal,
@@ -33,6 +36,7 @@ import type { IconName } from '../icons'
 import KeyHint from '../KeyHint.vue'
 import CreditsDialog from './CreditsDialog.vue'
 import LibraryWhere from './LibraryWhere.vue'
+import LayoutIcon from '../LayoutIcon.vue'
 
 /**
  * Con el vídeo reproduciéndose en la vista previa, pasar el ratón no hace sonar nada (se mezclaría con el vídeo
@@ -335,11 +339,26 @@ function progressOf(a: LibraryAsset): number | null {
 
 const pool = computed(() => (tab.value === 'computer' ? poolForDisplay(store.project.value) : []))
 
-// «Hacer un collage con estos»: se marcan de 2 a 4 vídeos o fotos y se pone un collage donde está la línea, con la
-// distribución que mejor encaja con su forma.
+// La guía «Hacer un collage»: se marcan de 2 a 4 vídeos o fotos (las tarjetas solo enseñan su casilla), debajo
+// salen las distribuciones de ese número con la que mejor encaja ya elegida («Te propongo esta») y «Hacer un collage
+// con estos» pone cada uno en una pista de efectos nueva, en la línea, con el sitio y la forma de su hueco.
 const collagePick = ref<string[] | null>(null)
 const collageable = (m: MediaEntry) => m.kind !== 'sound' && !isLost(m.path)
-const canCollage = computed(() => store.project.value.clips.length > 0 && pool.value.filter(collageable).length >= 2)
+const canCollage = computed(() => store.project.value.clips.length > 0 && pool.value.filter(collageable).length >= MIN_COLLAGE_CELLS)
+const frameAspect = computed(() => ASPECT_VALUES[store.project.value.aspect])
+/** La distribución que propone la guía para lo marcado (null con menos de 2). */
+const suggested = computed(() => {
+  const list = collagePick.value
+  return list && list.length >= MIN_COLLAGE_CELLS ? tracks.suggestCollage(list) : null
+})
+const layoutChoices = computed(() => (collagePick.value && collagePick.value.length >= MIN_COLLAGE_CELLS ? layoutsFor(collagePick.value.length) : []))
+/** La elegida a mano (si no, la propuesta). Vuelve a la propuesta al cambiar lo marcado. */
+const chosenLayout = ref<string | null>(null)
+watch(collagePick, () => (chosenLayout.value = null), { deep: true })
+const layoutId = computed(() => {
+  const c = chosenLayout.value
+  return c && layoutChoices.value.some((l) => l.id === c) ? c : (suggested.value?.layoutId ?? layoutChoices.value[0]?.id ?? null)
+})
 function toggleCollagePick(path: string) {
   const list = collagePick.value
   if (!list) return
@@ -347,9 +366,10 @@ function toggleCollagePick(path: string) {
 }
 async function makeCollage() {
   const list = collagePick.value
-  if (!list || list.length < 2) return
-  collagePick.value = null
-  await tracks.createCollageFrom(list, tracks.playheadMs.value)
+  const id = layoutId.value
+  if (!list || list.length < MIN_COLLAGE_CELLS || !id) return
+  const added = await tracks.makeCollage(list, id, tracks.playheadMs.value)
+  if (added > 0) collagePick.value = null
 }
 const usage = computed(() => mediaUsage(store.project.value))
 function usesOf(path: string): number {
@@ -516,15 +536,37 @@ function poolThumb(m: MediaEntry): string | null {
           Hacer un collage
         </button>
       </div>
-      <div v-if="collagePick" class="collage-pick card" data-testid="pool-collage-bar">
-        <span>Marca de 2 a 4 vídeos o fotos: van a la vez, cada uno en su hueco ({{ collagePick.length }} marcados).</span>
-        <button class="btn small primary" type="button" :disabled="collagePick.length < 2" data-testid="pool-collage-make" @click="makeCollage">
-          <AppIcon name="collage" />
-          Hacer un collage con estos
-        </button>
-        <button class="btn small quiet" type="button" data-testid="pool-collage-cancel" @click="collagePick = null">Cancelar</button>
+      <div v-if="collagePick" class="collage-pick card" data-testid="pool-collage-bar" :data-count="collagePick.length" :data-layout="layoutId ?? ''">
+        <span data-testid="pool-collage-text">
+          Marca de 2 a 4 vídeos o fotos: van a la vez, cada uno en su hueco, en una pista de efectos para él ({{ collagePick.length === 1 ? '1 marcado' : `${collagePick.length} marcados` }}).
+        </span>
+        <div v-if="layoutChoices.length" class="collage-layouts" role="radiogroup" aria-label="Cómo se reparten" data-testid="pool-collage-layouts">
+          <button
+            v-for="l in layoutChoices"
+            :key="l.id"
+            class="layout-choice"
+            :class="{ on: layoutId === l.id }"
+            type="button"
+            role="radio"
+            :aria-checked="layoutId === l.id"
+            :aria-label="suggested?.layoutId === l.id ? `${l.name} (te propongo esta)` : l.name"
+            :title="l.name"
+            :data-testid="`pool-layout-${l.id}`"
+            @click="chosenLayout = l.id"
+          >
+            <LayoutIcon :layout-id="l.id" :aspect="frameAspect" :width="64" />
+            <span v-if="suggested?.layoutId === l.id && layoutChoices.length > 1" class="suggest" data-testid="pool-layout-suggested">Te propongo esta</span>
+          </button>
+        </div>
+        <span class="collage-actions">
+          <button class="btn small primary" type="button" :disabled="collagePick.length < MIN_COLLAGE_CELLS || !layoutId" data-testid="pool-collage-make" @click="makeCollage">
+            <AppIcon name="collage" />
+            Hacer un collage con estos
+          </button>
+          <button class="btn small quiet" type="button" data-testid="pool-collage-cancel" @click="collagePick = null">Cancelar</button>
+        </span>
       </div>
-      <p v-else class="muted pool-empty" data-testid="pool-empty">Aquí saldrán los vídeos, sonidos e imágenes que traigas a este vídeo, para volver a usarlos.</p>
+      <p v-if="!pool.length" class="muted pool-empty" data-testid="pool-empty">Aquí saldrán los vídeos, sonidos e imágenes que traigas a este vídeo, para volver a usarlos.</p>
       <ul v-if="pool.length" class="pool" data-testid="pool-list">
         <li
           v-for="m in pool"
@@ -574,11 +616,13 @@ function poolThumb(m: MediaEntry): string | null {
             <span v-if="isLost(m.path)" class="pool-lost" data-testid="pool-lost">No lo encuentro: puede que se haya movido o borrado.</span>
           </span>
           <span class="pool-buttons">
+            <!-- Haciendo un collage, solo la casilla (lo demás se esconde para no confundir). -->
             <label v-if="collagePick && collageable(m)" class="pool-check" data-testid="pool-collage-check">
               <input type="checkbox" :checked="collagePick.includes(m.path)" :disabled="!collagePick.includes(m.path) && collagePick.length >= MAX_COLLAGE_CELLS" @change="toggleCollagePick(m.path)" />
               Para el collage
             </label>
-            <button v-if="isLost(m.path)" class="btn small primary" type="button" data-testid="pool-relink" @click="store.relink(m.path)">
+            <template v-else-if="collagePick" />
+            <button v-else-if="isLost(m.path)" class="btn small primary" type="button" data-testid="pool-relink" @click="store.relink(m.path)">
               <AppIcon name="relink" />
               Buscarlo
             </button>
@@ -989,6 +1033,37 @@ function poolThumb(m: MediaEntry): string | null {
   gap: 8px;
   padding: 8px 10px;
   font-size: 14px;
+}
+.collage-layouts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+.layout-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+}
+.layout-choice.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.layout-choice .suggest {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.collage-actions {
+  display: flex;
+  gap: 8px;
 }
 .pool-check {
   display: inline-flex;

@@ -97,6 +97,3 @@ export type IconName =
   | 'mark-off'
   | 'motion'
   | 'collage'
-  | 'swap'
-  | 'fit-fill'
-  | 'fit-whole'

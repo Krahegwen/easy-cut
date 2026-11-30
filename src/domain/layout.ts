@@ -1,7 +1,19 @@
 // Forma de los trozos y del vídeo, y cómo colocar un trozo dentro del marco de la vista previa.
 // Es el mismo cálculo que planFraming (ffmpeg-args.ts), en píxeles de pantalla y sin redondear a pares.
 
-import { clipDisplaySize, type AspectRatio, type EffectBox, type EffectLook, type Inset, type InsetSize, type MediaInfo, type Viewable } from './project'
+import {
+  clipDisplaySize,
+  MAX_EFFECT_SCALE,
+  type AspectRatio,
+  type EffectBox,
+  type EffectFit,
+  type EffectLook,
+  type EffectShape,
+  type Inset,
+  type InsetSize,
+  type MediaInfo,
+  type Viewable,
+} from './project'
 
 export const ASPECT_VALUES: Record<AspectRatio, number> = {
   '16:9': 16 / 9,
@@ -149,26 +161,84 @@ export interface EffectRect {
 /**
  * Dónde va un efecto (de srcWidth × srcHeight) en un marco de frameWidth × frameHeight según su tamaño y
  * sitio: a tamaño 1 llena el marco (`cover`, recortando lo que sobre) o cabe entero (`contain`), y se
- * centra en (x, y). Puede salirse del marco. Con `even`, en píxeles pares (para ffmpeg).
+ * centra en (x, y). Con forma propia (`shape`), el recuadro a tamaño 1 mide lo que diga la forma, sea cual sea
+ * el fichero (lo que va dentro lo coloca shapeContent). Puede salirse del marco. Con `even`, en píxeles pares
+ * (para ffmpeg).
  */
 export function effectRect(
-  look: Pick<EffectLook, 'box' | 'fit'>,
+  look: Pick<EffectLook, 'box' | 'fit'> & { shape?: EffectShape | null },
   srcWidth: number,
   srcHeight: number,
   frameWidth: number,
   frameHeight: number,
   even = false,
 ): EffectRect {
-  const w0 = srcWidth > 0 ? srcWidth : frameWidth
-  const h0 = srcHeight > 0 ? srcHeight : frameHeight
-  const base = look.fit === 'contain' ? Math.min(frameWidth / w0, frameHeight / h0) : Math.max(frameWidth / w0, frameHeight / h0)
-  const s = base * look.box.scale
   const round = (n: number) => (even ? Math.max(2, Math.round(n / 2) * 2) : n)
-  const width = round(w0 * s)
-  const height = round(h0 * s)
+  let width: number
+  let height: number
+  if (look.shape) {
+    width = round(frameWidth * look.shape.width * look.box.scale)
+    height = round(frameHeight * look.shape.height * look.box.scale)
+  } else {
+    const w0 = srcWidth > 0 ? srcWidth : frameWidth
+    const h0 = srcHeight > 0 ? srcHeight : frameHeight
+    const base = look.fit === 'contain' ? Math.min(frameWidth / w0, frameHeight / h0) : Math.max(frameWidth / w0, frameHeight / h0)
+    const s = base * look.box.scale
+    width = round(w0 * s)
+    height = round(h0 * s)
+  }
   const left = frameWidth * look.box.x - width / 2
   const top = frameHeight * look.box.y - height / 2
   return { left: even ? Math.round(left) : left, top: even ? Math.round(top) : top, width, height }
+}
+
+/**
+ * Dónde va el fichero (de srcWidth × srcHeight) dentro de un recuadro con forma propia de boxWidth × boxHeight
+ * (px, relativo al recuadro): con `cover` lo cubre (lo que sobra se recorta; `panX`/`panY` eligen qué parte se ve,
+ * como el encuadre de un trozo) y con `contain` cabe entero, centrado (alrededor, transparente). Con `even`,
+ * tamaño y sitio en píxeles pares (para ffmpeg: scale + crop o pad).
+ */
+export function shapeContent(
+  fit: EffectFit,
+  shape: Pick<EffectShape, 'panX' | 'panY'>,
+  srcWidth: number,
+  srcHeight: number,
+  boxWidth: number,
+  boxHeight: number,
+  even = false,
+): EffectRect {
+  const w0 = srcWidth > 0 ? srcWidth : boxWidth
+  const h0 = srcHeight > 0 ? srcHeight : boxHeight
+  const s = fit === 'contain' ? Math.min(boxWidth / w0, boxHeight / h0) : Math.max(boxWidth / w0, boxHeight / h0)
+  const round2 = (n: number) => Math.max(2, Math.round(n / 2) * 2)
+  let width = even ? round2(w0 * s) : w0 * s
+  let height = even ? round2(h0 * s) : h0 * s
+  // Lo que llena (o cabe) justo se queda en el tamaño del recuadro, sin un píxel de más o de menos por redondeo.
+  if (fit === 'cover') {
+    width = Math.max(boxWidth, width)
+    height = Math.max(boxHeight, height)
+  } else {
+    width = Math.min(boxWidth, width)
+    height = Math.min(boxHeight, height)
+  }
+  const place = (content: number, box: number, pan: number) => {
+    const v = content > box ? -((content - box) / 2) * (1 + pan) : (box - content) / 2
+    // (|| 0: sin «-0»)
+    return (even ? Math.round(v / 2) * 2 : v) || 0
+  }
+  const pan = fit === 'cover' ? shape : { panX: 0, panY: 0 }
+  return { left: place(width, boxWidth, pan.panX), top: place(height, boxHeight, pan.panY), width, height }
+}
+
+/**
+ * «Pantalla completa» de un efecto: centrado y del tamaño justo para que su recuadro cubra el marco. Sin forma
+ * propia, tamaño 1; con forma, lo que haga falta para que su lado más corto respecto al marco llegue al borde (sin
+ * pasar del tamaño máximo).
+ */
+export function fullFrameBox(shape: Pick<EffectShape, 'width' | 'height'> | null): EffectBox {
+  if (!shape) return { x: 0.5, y: 0.5, scale: 1 }
+  const scale = Math.min(MAX_EFFECT_SCALE, Math.max(1 / shape.width, 1 / shape.height))
+  return { x: 0.5, y: 0.5, scale: Math.round(scale * 1000) / 1000 }
 }
 
 /**

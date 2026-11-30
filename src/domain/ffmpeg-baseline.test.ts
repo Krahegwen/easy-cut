@@ -1,4 +1,4 @@
-// Sin collages, los argumentos de ffmpeg son los de antes del collage: las instantáneas de este fichero se sacaron
+// Sin forma propia, los argumentos de ffmpeg son los de antes del collage: las instantáneas de este fichero se sacaron
 // con el código de la versión 6 (antes del Paquete 7) y no deben cambiar. Solo usa lo que ya existía entonces.
 import { describe, expect, it } from 'vitest'
 import { buildExportCommand, buildSoundExportCommand } from './ffmpeg-args'
