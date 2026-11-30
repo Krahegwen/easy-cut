@@ -2,7 +2,24 @@
 
 Cada versión publicada, de la más nueva a la más antigua. La sección de una versión es la que sale en «Novedades» de su release en GitHub y en el aviso de la app, así que se escribe para quien usa Easy Cut: en llano y sin detalles técnicos.
 
-## Sin publicar
+## [0.5.0] - 2026-11-30
+
+- **El collage ahora es una ayuda para empezar, no una pieza aparte.** En «De mi ordenador», «Hacer un collage»: marcas de 2 a 4 vídeos o fotos, eliges cómo se reparten (con el reparto que mejor encaja ya elegido, «Te propongo esta») y «Hacer un collage con estos» pone cada uno en su propia pista de efectos, donde está la línea, ya del tamaño y la forma de su hueco. A partir de ahí cada vídeo es un efecto más: lo mueves, lo recortas, le cambias el tamaño, lo haces aparecer o viajar y le subes o bajas el volumen por separado.
+- Entre los huecos queda una raya fina por la que se ve tu vídeo de debajo; y alrededor de un vídeo que se ve «entero», también. Ya no hay raya de color.
+- Cada vídeo del collage dura lo suyo: el más corto se acaba cuando se acaba (antes se quedaba quieto en su última imagen).
+- Los collages que ya tenías se abren convertidos así: cada vídeo en el mismo sitio, con su encuadre, su volumen y su movimiento.
+- Ya no están el botón «Collage» del pie de las pistas, la tecla C ni «Huecos».
+- La casilla «Para el collage» también se marca con el teclado (Tab e Intro).
+- **«Tamaño y sitio» como en cualquier editor:** al tirar de una esquina, la esquina contraria se queda quieta (antes crecía y encogía desde el centro).
+- Al mover un efecto o cambiarle el tamaño en la vista previa, **se pega** al centro y a los bordes y esquinas del vídeo, y a los bordes y el centro de lo demás que se ve en ese momento; mientras está pegado, una línea fina lo enseña. Con **Alt** mantenida se mueve libre, sin pegarse; en las pistas, Alt también deja arrastrar sin imán.
+- **«Tu vídeo» más ordenado.** La vista previa ya no deja esas franjas negras tan anchas a los lados: se ajusta a la forma del vídeo y el sitio que sobra es para la biblioteca.
+- **La biblioteca está siempre a la vista**, a la derecha de la vista previa, y se llama «Biblioteca». La tecla B te lleva a su buscador. Ya no hay que abrirla ni cerrarla.
+- **Arrastra** un sonido, un efecto o una pegatina de la biblioteca hasta una pista, justo donde quieras que empiece (se pega a los trozos y a lo demás; con Alt, libre). Un vídeo o un sonido de «De mi ordenador» también se puede arrastrar a la fila «Vídeo» para meterlo como trozo entre otros dos. «Poner aquí» sigue funcionando.
+- Si sueltas ficheros del ordenador encima de la biblioteca, quedan a mano en «De mi ordenador» sin ponerse aún en el vídeo. Pegar ficheros (Ctrl+V) los pone en las pistas solo si tienes un sonido o un efecto elegido; si no, van al final como trozos.
+- **«Forma del vídeo»** (horizontal, vertical o cuadrado) pasa a la barra de arriba, junto a «Teclas».
+- **La barra de abajo** (lo que puedes hacer con lo elegido) sale siempre y siempre mide lo mismo, así las pistas no saltan. Los botones que tienen todos (aparecer, empieza aquí, termina aquí, partir y quitar) están siempre en el mismo sitio, y lo que no cabe va a «Más». Sin nada elegido, te dice qué hacer.
+- Los trozos llevan un dibujito de vídeo (o de sonido, si solo se oyen) y los sonidos, uno de sonido.
+- **Silenciar y ocultar, en todas las pistas.** Una pista de efectos se puede silenciar (se sigue viendo, pero sus vídeos no suenan); una de sonido se puede ocultar (queda fuera del vídeo); y la fila «Vídeo» se puede ocultar: la imagen de tus trozos se ve en negro, lo de las pistas de efectos se sigue viendo encima y tus trozos siguen sonando. «Escuchar solo esta» calla también las pistas de efectos. Una pista silenciada ya no parece desactivada: solo se atenúa un poco y lo dice su botón; la que parece desactivada es la oculta.
 
 ## [0.4.0] - 2026-11-26
 

@@ -11,8 +11,6 @@
 // elegido) abre el desplegable, y el borde del paso se arrastra para montar más o menos (con su texto en vivo).
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  ASPECT_VALUES,
-  emptyCells,
   attachedCounts,
   clipInOut,
   describeEntry,
@@ -30,6 +28,7 @@ import {
   snapTime,
   visibleMarks,
   findClipVideoItem,
+  nearestJoinIndex,
   type BoxKeyframe,
   type Clip,
   type ResolvedItem,
@@ -39,7 +38,6 @@ import { reapplyPauses } from '../../lib/pauses'
 import { library, store, tracks } from '../../store'
 import AppIcon from '../AppIcon.vue'
 import KeyHint from '../KeyHint.vue'
-import LayoutIcon from '../LayoutIcon.vue'
 import ThumbImage from '../ThumbImage.vue'
 import TrackHeader from './TrackHeader.vue'
 
@@ -47,7 +45,6 @@ const props = defineProps<{ playheadMs: number; playing: boolean; transitionOpen
 const emit = defineEmits<{ seek: [ms: number]; add: []; record: []; transition: [clipId: string] }>()
 
 const project = computed(() => store.project.value)
-const frameAspect = computed(() => ASPECT_VALUES[project.value.aspect])
 const timing = computed(() => projectTiming(project.value))
 const totalMs = computed(() => Math.max(1, timing.value.totalMs))
 const effectTracks = computed(() => project.value.tracks.filter((t) => t.kind === 'effect'))
@@ -195,6 +192,10 @@ function clipPicture(c: Clip): ClipPicture {
   if (store.missing.value[c.sourcePath]) return 'lost'
   if (c.picture.kind === 'cover') return store.coverMissing(c) ? 'cover-lost' : 'cover'
   return c.picture.kind === 'none' || !c.sourceHasVideo ? 'sound' : 'own'
+}
+/** Un trozo que es solo sonido (o «Solo se oye») lleva el icono de sonido; si no, el de vídeo. */
+function clipIsSound(c: Clip): boolean {
+  return !c.sourceHasVideo || c.picture.kind === 'none'
 }
 type BadgeId = 'speed' | 'mute' | 'pauses' | 'cover' | 'sound' | 'attached' | 'fades' | 'corner' | 'entry'
 interface Badge {
@@ -472,7 +473,8 @@ function itemMove(e: PointerEvent) {
   if (!d.active) return
   const t0 = performance.now()
   const base = store.history.value.present
-  const points = snapPoints(base, props.playheadMs, d.id)
+  // Con Alt mantenida, sin imán (como en «Tamaño y sitio»).
+  const points = e.altKey ? [] : snapPoints(base, props.playheadMs, d.id)
   const threshold = ms(9)
   const dms = ms(e.clientX - d.startX)
   if (d.mode === 'move') {
@@ -505,6 +507,72 @@ function stopItemDrag() {
   window.removeEventListener('pointermove', itemMove)
   window.removeEventListener('pointerup', itemUp)
   window.removeEventListener('pointercancel', itemCancel)
+}
+
+// ------------------------------------------------------------------ soltar lo que se arrastra desde la biblioteca
+
+/**
+ * Mientras se arrastra algo de la biblioteca: la fila bajo el puntero (y si vale para eso), y dónde caería, con los
+ * imanes de siempre (Alt los suelta). En una pista, en el instante del puntero; en la fila «Vídeo», en la junta más
+ * cercana. Lo escribe en `tracks.libraryDrag.target` (null = ahí no vale) para que lo suelte el panel.
+ */
+const dropHover = ref<{ rowId: string; ok: boolean } | null>(null)
+watch(
+  () => {
+    const d = tracks.libraryDrag.value
+    return d ? `${d.x},${d.y},${d.alt ? 1 : 0}` : ''
+  },
+  () => {
+    const d = tracks.libraryDrag.value
+    if (!d) {
+      dropHover.value = null
+      return
+    }
+    const rows = tracks.dragRows(d.source)
+    let target: NonNullable<typeof d.target> | null = null
+    let hover: { rowId: string; ok: boolean } | null = null
+    for (const t of project.value.tracks) {
+      const el = rowEls.get(t.id)
+      const r = el?.getBoundingClientRect()
+      if (!r || d.y < r.top || d.y >= r.bottom || d.x < r.left - HEADER.value || d.x > r.right) continue
+      const ok = t.kind === 'sound' ? rows.sound : rows.effect
+      hover = { rowId: t.id, ok }
+      if (ok && project.value.clips.length > 0) {
+        const len = Math.min(tracks.dragLengthMs(d.source), totalMs.value)
+        const want = Math.max(0, ms(d.x - r.left))
+        const snapped = d.alt ? { timeMs: want, guideMs: null } : snapMove(snapPoints(project.value, props.playheadMs, null), want, len, ms(9))
+        target = { type: 'track', trackId: t.id, kind: t.kind, atMs: Math.max(0, Math.round(snapped.timeMs)), guideMs: snapped.guideMs }
+      }
+    }
+    const vr = clipBlocks.value?.getBoundingClientRect()
+    if (!hover && vr && d.y >= vr.top && d.y < vr.bottom && d.x >= vr.left - HEADER.value && d.x <= vr.right) {
+      hover = { rowId: 'video', ok: rows.clip }
+      if (rows.clip) target = { type: 'clips', index: project.value.clips.length ? nearestJoinIndex(timing.value, ms(d.x - vr.left)) : 0 }
+    }
+    dropHover.value = hover
+    if (d.target !== target && JSON.stringify(d.target) !== JSON.stringify(target)) tracks.libraryDrag.value = { ...d, target }
+  },
+)
+/** La sombra de lo que se suelta en una pista: dónde cae y cuánto ocupa. */
+const dropGhost = computed(() => {
+  const d = tracks.libraryDrag.value
+  const t = d?.target
+  if (!d || t?.type !== 'track') return null
+  return { trackId: t.trackId, left: x(t.atMs), width: Math.max(8, x(Math.min(tracks.dragLengthMs(d.source), totalMs.value))) }
+})
+/** Dónde se metería el trozo en la fila «Vídeo». */
+const dropJoinX = computed(() => {
+  const t = tracks.libraryDrag.value?.target
+  if (t?.type !== 'clips') return null
+  return x(t.index < project.value.clips.length ? timing.value.starts[t.index]! : project.value.clips.length ? totalMs.value : 0)
+})
+const dropGuideMs = computed(() => {
+  const t = tracks.libraryDrag.value?.target
+  return t?.type === 'track' ? t.guideMs : null
+})
+function dropClass(rowId: string) {
+  const h = dropHover.value
+  return h && h.rowId === rowId ? (h.ok ? 'drop-ok' : 'drop-bad') : ''
 }
 
 // ------------------------------------------------------------------ marcas de tamaño y sitio
@@ -664,7 +732,7 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
         <!-- Pistas de efectos (la de más arriba se ve encima) -->
         <template v-for="(t, i) in effectTracks" :key="t.id">
           <TrackHeader :track="t" :on-top="i === 0 && effectTracks.length > 1" />
-          <div :ref="(el) => setRow(t.id, el)" class="row fx-row" :class="{ off: t.hidden }" :data-track-id="t.id" data-testid="track-row">
+          <div :ref="(el) => setRow(t.id, el)" class="row fx-row" :class="[{ off: t.hidden, muted: t.muted && !t.hidden }, dropClass(t.id)]" :data-track-id="t.id" data-testid="track-row">
             <div
               v-for="r in byTrack.get(t.id) ?? []"
               :key="r.item.id"
@@ -678,18 +746,13 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
               :title="r.item.name"
               @pointerdown="itemDown(r, 'move', $event)"
             >
-              <span v-if="r.item.collage" class="thumb collage-thumb">
-                <LayoutIcon :layout-id="r.item.collage.layoutId" :aspect="frameAspect" :width="36" />
-              </span>
-              <span v-else class="thumb">
+              <span class="thumb">
                 <img v-if="r.item.still && effectThumbPath(r)" :src="store.mediaSrc(effectThumbPath(r)!)" alt="" draggable="false" />
                 <ThumbImage v-else-if="effectThumbPath(r)" :path="effectThumbPath(r)!" :time-ms="Math.min(1000, r.item.sourceDurationMs / 2)" :height="64" />
               </span>
               <span class="label">
                 <AppIcon v-if="r.item.repeat" name="repeat" :size="15" />
-                <AppIcon v-if="r.item.collage" name="collage" :size="15" />
                 {{ itemLabel(r) }}
-                <span v-if="r.item.collage && emptyCells(r.item.collage).length" class="collage-warn" data-testid="collage-missing">· {{ emptyCells(r.item.collage).length === 1 ? 'Falta un vídeo' : `Faltan ${emptyCells(r.item.collage).length} vídeos` }}</span>
               </span>
               <span v-if="r.item.fadeInMs" class="fade in" :style="{ width: fadeWidth(r.item.fadeInMs) }" />
               <span v-if="r.item.fadeOutMs" class="fade out" :style="{ width: fadeWidth(r.item.fadeOutMs) }" />
@@ -713,12 +776,13 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
                 @pointercancel="markUp"
               />
             </div>
+            <span v-if="dropGhost?.trackId === t.id" class="drop-ghost" :style="{ left: `${dropGhost.left}px`, width: `${dropGhost.width}px` }" data-testid="drop-ghost" />
           </div>
         </template>
 
         <!-- Fila «Vídeo»: los trozos -->
         <TrackHeader main class="video-sticky" />
-        <div ref="clipBlocks" class="row video-row" :class="{ off: project.mainMuted, empty: project.clips.length === 0 }" data-testid="video-row">
+        <div ref="clipBlocks" class="row video-row" :class="[{ off: project.mainHidden, muted: project.mainMuted && !project.mainHidden, empty: project.clips.length === 0 }, dropClass('video')]" data-testid="video-row">
           <button
             v-for="(c, i) in project.clips"
             :key="c.id"
@@ -743,7 +807,9 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
             <span class="clip-thumb" :style="clipThumbStyle(c)">
               <AppIcon v-if="!clipShowsThumb(c)" :name="lostText(c) ? 'warning' : 'wave'" :size="22" />
             </span>
-            <span class="clip-number">{{ i + 1 }}</span>
+            <span class="clip-number">
+              <AppIcon :name="clipIsSound(c) ? 'audio' : 'video'" :size="14" :data-icon="clipIsSound(c) ? 'audio' : 'video'" />{{ i + 1 }}
+            </span>
             <span v-if="lostText(c)" class="clip-lost" data-testid="clip-lost">{{ lostText(c) }}</span>
             <span class="clip-badges" aria-hidden="true">
               <span v-for="b in clipBadges(c)" :key="b.id" class="clip-badge" :class="`b-${b.id}`" :title="b.text"><AppIcon :name="b.icon" :size="14" /></span>
@@ -799,6 +865,7 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
             </button>
           </template>
           <span v-if="clipDropX !== null" class="drop-mark" :style="{ left: `${clipDropX}px` }" />
+          <span v-if="dropJoinX !== null" class="drop-mark library" :style="{ left: `${dropJoinX}px` }" data-testid="drop-join" />
           <!-- Al final de la fila (o, con zoom, pegados al borde derecho): lo que eran las tarjetas del final. -->
           <div class="row-end" :style="{ marginLeft: `${x(project.clips.length ? timing.totalMs : 0) + 8}px` }" data-testid="video-row-end">
             <button class="end-btn add" type="button" data-testid="add-more" @click="emit('add')">
@@ -818,7 +885,7 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
         <!-- Pistas de sonido -->
         <template v-for="t in soundTracks" :key="t.id">
           <TrackHeader :track="t" />
-          <div :ref="(el) => setRow(t.id, el)" class="row sound-row" :class="{ off: t.muted }" :data-track-id="t.id" data-testid="track-row">
+          <div :ref="(el) => setRow(t.id, el)" class="row sound-row" :class="[{ off: t.hidden, muted: t.muted && !t.hidden }, dropClass(t.id)]" :data-track-id="t.id" data-testid="track-row">
             <div
               v-for="r in byTrack.get(t.id) ?? []"
               :key="r.item.id"
@@ -834,6 +901,7 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
             >
               <span class="wave" :style="waveStyle(r)" />
               <span class="label">
+                <AppIcon name="audio" :size="15" data-icon="audio" />
                 <AppIcon v-if="r.item.repeat" name="repeat" :size="15" />
                 <AppIcon v-if="r.item.volume === 0" name="mute" :size="15" />
                 {{ r.item.name }}
@@ -844,6 +912,7 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
               <span class="handle start" data-testid="item-handle-start" @pointerdown="itemDown(r, 'start', $event)" />
               <span class="handle end" data-testid="item-handle-end" @pointerdown="itemDown(r, 'end', $event)" />
             </div>
+            <span v-if="dropGhost?.trackId === t.id" class="drop-ghost" :style="{ left: `${dropGhost.left}px`, width: `${dropGhost.width}px` }" data-testid="drop-ghost" />
           </div>
         </template>
 
@@ -858,11 +927,6 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
               <AppIcon name="add-row" :size="18" />
               Pista de efectos
             </button>
-            <button class="add-track fx" type="button" :disabled="project.clips.length === 0" title="Varios vídeos a la vez, cada uno en su hueco" data-testid="add-collage" @click="tracks.collageDialog.value = true">
-              <AppIcon name="collage" :size="18" />
-              Collage
-              <KeyHint k="C" />
-            </button>
             <span class="add-hint muted">Para pasar un sonido o un efecto a otra pista, arrástralo hasta ella (o elígelo y pulsa ↑ o ↓).</span>
           </div>
         </div>
@@ -872,6 +936,7 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
           <span class="end-shade" :style="{ left: `${x(totalMs)}px` }" />
           <span class="playhead" data-testid="tracks-playhead" :style="{ left: `${x(playheadMs)}px` }" />
           <span v-if="guideMs !== null" class="guide" data-testid="snap-guide" :style="{ left: `${x(guideMs)}px` }" />
+          <span v-if="dropGuideMs !== null" class="guide" data-testid="snap-guide" :style="{ left: `${x(dropGuideMs)}px` }" />
         </div>
       </div>
     </div>
@@ -881,16 +946,6 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
 </template>
 
 <style scoped>
-.collage-thumb {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #2a323b;
-}
-.collage-warn {
-  font-weight: 600;
-  color: #ffd27a;
-}
 .tracks-view {
   --row: 50px;
   --video-row: 64px;
@@ -997,10 +1052,15 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
 .row.off {
   background: repeating-linear-gradient(135deg, var(--surface-sunken) 0 8px, var(--surface-2) 8px 16px);
 }
+/* Oculta: desactivada (muy atenuada). Silenciada: solo un poco (lo dice su botón, pulsado). */
 .row.off .item,
 .row.off .clip-block {
   opacity: 0.4;
   filter: grayscale(0.7);
+}
+.row.muted .item,
+.row.muted .clip-block {
+  opacity: 0.85;
 }
 /*
  * La fila «Vídeo» (y su cabecera) nunca se sale de la vista al desplazar hacia abajo con muchas pistas: se
@@ -1427,10 +1487,11 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
   top: 4px;
   min-width: 24px;
   height: 24px;
-  padding: 0 6px;
+  padding: 0 7px 0 5px;
   border-radius: 12px;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  gap: 3px;
   background: rgb(255 255 255 / 0.94);
   color: var(--text);
   font-weight: 700;
@@ -1545,6 +1606,28 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
   border-radius: 3px;
   background: var(--accent);
   z-index: 3;
+}
+/* Lo que se arrastra desde la biblioteca: la fila de debajo dice si vale, y una sombra dice dónde cae. */
+.row.drop-ok {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: var(--accent-soft);
+}
+.row.drop-bad {
+  box-shadow: inset 0 0 0 2px var(--bad);
+  cursor: not-allowed;
+}
+.drop-ghost {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  z-index: 3;
+  border-radius: 8px;
+  border: 2px dashed var(--accent);
+  background: rgb(255 255 255 / 0.55);
+  pointer-events: none;
+}
+.drop-mark.library {
+  z-index: 5;
 }
 .overlay-col {
   position: absolute;

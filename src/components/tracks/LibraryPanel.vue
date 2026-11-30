@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// «Añadir sonidos y efectos»: la biblioteca (Sonidos / Efectos, por categorías y con buscador) y «De mi
-// ordenador». Se prueba antes de poner: los sonidos suenan con su botón o dejando el ratón un momento encima
+// «Biblioteca», siempre a la derecha de la vista previa en «Tu vídeo»: Sonidos / Efectos (por categorías y con
+// buscador, al que lleva la B) y «De mi ordenador». Se prueba antes de poner: los sonidos suenan con su botón o dejando el ratón un momento encima
 // (src/lib/hover-preview.ts); los efectos se mueven en su tarjeta con el ratón encima o el foco (quietos si no)
 // y, con «Probar sobre mi vídeo», en la vista previa. «Poner aquí» lo pone donde está la línea.
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   baseName,
   countByCategory,
@@ -14,7 +14,10 @@ import {
   mediaUsage,
   NO_USAGE,
   poolActions,
+  ASPECT_VALUES,
+  layoutsFor,
   MAX_COLLAGE_CELLS,
+  MIN_COLLAGE_CELLS,
   poolForDisplay,
   searchLibrary,
   usageTotal,
@@ -28,11 +31,13 @@ import { LAYER_PRIORITY } from '../../lib/shortcuts'
 import { CancelledError } from '../../native/bridge'
 import { useShortcuts } from '../../lib/use-shortcuts'
 import { library, store, tracks } from '../../store'
+import type { LibraryDragSource } from '../../store/tracks'
 import AppIcon from '../AppIcon.vue'
 import type { IconName } from '../icons'
 import KeyHint from '../KeyHint.vue'
 import CreditsDialog from './CreditsDialog.vue'
 import LibraryWhere from './LibraryWhere.vue'
+import LayoutIcon from '../LayoutIcon.vue'
 
 /**
  * Con el vídeo reproduciéndose en la vista previa, pasar el ratón no hace sonar nada (se mezclaría con el vídeo
@@ -303,28 +308,31 @@ async function put(a: LibraryAsset) {
   await tracks.addAsset(a, tracks.playheadMs.value)
 }
 
-function close() {
-  hover.release()
-  stopSound()
-  tracks.closeLibrary()
-}
-
 const searchInput = ref<HTMLInputElement | null>(null)
+
+/** B (o /): al buscador. En «De mi ordenador» no hay buscador: se pasa a «Sonidos». */
+async function focusSearch() {
+  if (tab.value === 'computer') {
+    tracks.libraryTab.value = 'sound'
+    await nextTick()
+  }
+  searchInput.value?.focus()
+  searchInput.value?.select()
+}
 
 useShortcuts({
   id: 'library',
   title: 'Biblioteca',
   priority: LAYER_PRIORITY.overlay,
-  active: () => tracks.libraryOpen.value && !creditsOpen.value,
-  shortcuts: () => [
-    { id: 'library-close', keys: ['Escape'], label: 'Esc', description: 'cerrar la biblioteca', run: close },
-    { id: 'library-search', keys: ['/'], label: '/', description: 'buscar', run: () => searchInput.value?.focus() },
-  ],
+  active: () => !creditsOpen.value,
+  shortcuts: () => [{ id: 'library-search', keys: ['/'], label: '/', description: 'buscar en la biblioteca', run: () => void focusSearch() }],
 })
 
 onBeforeUnmount(() => {
   hover.release()
   stopSound()
+  stopCardDrag()
+  guideObserver?.disconnect()
 })
 
 function progressOf(a: LibraryAsset): number | null {
@@ -335,21 +343,56 @@ function progressOf(a: LibraryAsset): number | null {
 
 const pool = computed(() => (tab.value === 'computer' ? poolForDisplay(store.project.value) : []))
 
-// «Hacer un collage con estos»: se marcan de 2 a 4 vídeos o fotos y se pone un collage donde está la línea, con la
-// distribución que mejor encaja con su forma.
+// La guía «Hacer un collage»: se marcan de 2 a 4 vídeos o fotos (las tarjetas solo enseñan su casilla), debajo
+// salen las distribuciones de ese número con la que mejor encaja ya elegida («Te propongo esta») y «Hacer un collage
+// con estos» pone cada uno en una pista de efectos nueva, en la línea, con el sitio y la forma de su hueco.
 const collagePick = ref<string[] | null>(null)
 const collageable = (m: MediaEntry) => m.kind !== 'sound' && !isLost(m.path)
-const canCollage = computed(() => store.project.value.clips.length > 0 && pool.value.filter(collageable).length >= 2)
+const canCollage = computed(() => store.project.value.clips.length > 0 && pool.value.filter(collageable).length >= MIN_COLLAGE_CELLS)
+const frameAspect = computed(() => ASPECT_VALUES[store.project.value.aspect])
+/** La distribución que propone la guía para lo marcado (null con menos de 2). */
+const suggested = computed(() => {
+  const list = collagePick.value
+  return list && list.length >= MIN_COLLAGE_CELLS ? tracks.suggestCollage(list) : null
+})
+const layoutChoices = computed(() => (collagePick.value && collagePick.value.length >= MIN_COLLAGE_CELLS ? layoutsFor(collagePick.value.length) : []))
+/** La elegida a mano (si no, la propuesta). Vuelve a la propuesta al cambiar lo marcado. */
+const chosenLayout = ref<string | null>(null)
+watch(collagePick, () => (chosenLayout.value = null), { deep: true })
+const layoutId = computed(() => {
+  const c = chosenLayout.value
+  return c && layoutChoices.value.some((l) => l.id === c) ? c : (suggested.value?.layoutId ?? layoutChoices.value[0]?.id ?? null)
+})
 function toggleCollagePick(path: string) {
   const list = collagePick.value
   if (!list) return
   collagePick.value = list.includes(path) ? list.filter((p) => p !== path) : list.length >= MAX_COLLAGE_CELLS ? list : [...list, path]
 }
+/**
+ * Alto de la barra de la guía (fija arriba al bajar por la lista): lo que se lleva a la vista con el teclado (o con
+ * scrollIntoView) queda debajo de ella, no tapado.
+ */
+const guideHeight = ref(0)
+let guideObserver: ResizeObserver | null = null
+let guideEl: HTMLElement | null = null
+function observeGuide(el: unknown) {
+  if (el === guideEl) return
+  guideEl = el instanceof HTMLElement ? el : null
+  guideObserver?.disconnect()
+  guideObserver = null
+  if (!(el instanceof HTMLElement)) {
+    guideHeight.value = 0
+    return
+  }
+  guideObserver = new ResizeObserver(() => (guideHeight.value = el.offsetHeight))
+  guideObserver.observe(el)
+}
 async function makeCollage() {
   const list = collagePick.value
-  if (!list || list.length < 2) return
-  collagePick.value = null
-  await tracks.createCollageFrom(list, tracks.playheadMs.value)
+  const id = layoutId.value
+  if (!list || list.length < MIN_COLLAGE_CELLS || !id) return
+  const added = await tracks.makeCollage(list, id, tracks.playheadMs.value)
+  if (added > 0) collagePick.value = null
 }
 const usage = computed(() => mediaUsage(store.project.value))
 function usesOf(path: string): number {
@@ -382,19 +425,69 @@ watch(
 function poolThumb(m: MediaEntry): string | null {
   return isLost(m.path) ? null : (poolThumbs.value[m.path] ?? null)
 }
+
+// ------------------------------------------------------------------ arrastrar a las pistas
+
+/**
+ * Coger una tarjeta y soltarla en una pista (o en la fila «Vídeo», si puede ser un trozo): con eventos de puntero
+ * (con `dragDropEnabled` de Tauri el arrastre HTML5 no es fiable). Unos píxeles de margen para que un clic no sea
+ * un arrastre; tras soltar, el clic que llega después no pulsa nada. «Poner aquí» y los botones siguen.
+ */
+const DRAG_PX = 6
+let pending: { source: LibraryDragSource; x: number; y: number } | null = null
+function cardDown(source: LibraryDragSource, e: PointerEvent) {
+  if (e.button !== 0 || collagePick.value) return
+  if ((e.target as HTMLElement).closest('input, select, textarea')) return
+  pending = { source, x: e.clientX, y: e.clientY }
+  window.addEventListener('pointermove', cardMove)
+  window.addEventListener('pointerup', cardUp)
+  window.addEventListener('pointercancel', cardCancel)
+}
+function cardMove(e: PointerEvent) {
+  const p = pending
+  if (!p) return
+  if (!tracks.libraryDrag.value) {
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < DRAG_PX) return
+    hover.release()
+    stopSound()
+    tracks.startLibraryDrag(p.source, e.clientX, e.clientY)
+    document.body.classList.add('library-dragging')
+  }
+  e.preventDefault()
+  tracks.moveLibraryDrag(e.clientX, e.clientY, e.altKey)
+}
+function stopCardDrag() {
+  pending = null
+  document.body.classList.remove('library-dragging')
+  window.removeEventListener('pointermove', cardMove)
+  window.removeEventListener('pointerup', cardUp)
+  window.removeEventListener('pointercancel', cardCancel)
+}
+function swallowClick(e: MouseEvent) {
+  e.stopPropagation()
+  e.preventDefault()
+}
+function cardUp() {
+  const dragging = !!tracks.libraryDrag.value
+  stopCardDrag()
+  if (!dragging) return
+  // El clic que el navegador manda al soltar sobre la misma tarjeta no debe pulsar su botón.
+  window.addEventListener('click', swallowClick, { capture: true, once: true })
+  window.setTimeout(() => window.removeEventListener('click', swallowClick, { capture: true }), 0)
+  void tracks.dropLibraryDrag()
+}
+function cardCancel() {
+  stopCardDrag()
+  tracks.cancelLibraryDrag()
+}
+
+defineExpose({ focusSearch })
 </script>
 
 <template>
-  <aside class="library" data-testid="library-panel" aria-label="Añadir sonidos y efectos">
-    <header class="head">
-      <h2><AppIcon name="library" /> Añadir sonidos y efectos</h2>
-      <button class="btn quiet small" type="button" data-testid="library-close" @click="close">
-        <AppIcon name="close" />
-        Cerrar
-        <KeyHint k="Esc" />
-      </button>
-    </header>
-    <div class="tabs" role="tablist" aria-label="Qué añadir">
+  <aside class="library" data-testid="library-panel" aria-label="Biblioteca">
+    <div class="tabs" role="tablist" aria-label="Biblioteca">
+      <h2 class="lib-title"><AppIcon name="library" :size="20" /> Biblioteca</h2>
       <button role="tab" :aria-selected="tab === 'sound'" class="tab" :class="{ on: tab === 'sound' }" type="button" data-testid="library-tab-sounds" @click="tracks.libraryTab.value = 'sound'">
         <AppIcon name="sound" :size="20" /> Sonidos
       </button>
@@ -411,6 +504,7 @@ function poolThumb(m: MediaEntry): string | null {
         <label class="search">
           <AppIcon name="search" :size="20" />
           <input ref="searchInput" v-model="query" type="search" spellcheck="false" autocomplete="off" :placeholder="tab === 'sound' ? 'Buscar: aplausos, campana…' : 'Buscar: luz, nieve, confeti…'" aria-label="Buscar en la biblioteca" data-testid="library-search" />
+          <KeyHint k="B" />
         </label>
         <!-- Con una docena de categorías, unos botones ocuparían media biblioteca: un desplegable con su contador. -->
         <label class="category" :class="{ on: category !== null }">
@@ -438,6 +532,7 @@ function poolThumb(m: MediaEntry): string | null {
           :data-asset-id="a.id"
           :data-moving="isMoving(a.id) ? '1' : '0'"
           data-testid="library-asset"
+          @pointerdown="cardDown({ type: 'asset', asset: a }, $event)"
           @pointerenter="onEnter($event, a.kind === 'sound' ? assetKey(a) : `fx:${a.id}`)"
           @pointerleave="onLeave($event, a.kind === 'sound' ? assetKey(a) : `fx:${a.id}`)"
           @focusin="onFocusIn(a)"
@@ -499,8 +594,9 @@ function poolThumb(m: MediaEntry): string | null {
       </div>
     </template>
 
-    <div v-else class="computer" data-testid="library-computer">
-      <div class="computer-head">
+    <div v-else class="computer" :class="{ picking: !!collagePick }" :style="{ scrollPaddingTop: `${guideHeight + 8}px` }" data-testid="library-computer">
+      <!-- Haciendo un collage, sin «Elegir del ordenador»: así cabe la guía y se ve la lista. -->
+      <div v-if="!collagePick" class="computer-head">
         <button class="btn primary" type="button" data-testid="library-pick-files" @click="tracks.pickFiles(tracks.playheadMs.value)">
           <AppIcon name="folder" />
           Elegir del ordenador
@@ -516,15 +612,37 @@ function poolThumb(m: MediaEntry): string | null {
           Hacer un collage
         </button>
       </div>
-      <div v-if="collagePick" class="collage-pick card" data-testid="pool-collage-bar">
-        <span>Marca de 2 a 4 vídeos o fotos: van a la vez, cada uno en su hueco ({{ collagePick.length }} marcados).</span>
-        <button class="btn small primary" type="button" :disabled="collagePick.length < 2" data-testid="pool-collage-make" @click="makeCollage">
-          <AppIcon name="collage" />
-          Hacer un collage con estos
-        </button>
-        <button class="btn small quiet" type="button" data-testid="pool-collage-cancel" @click="collagePick = null">Cancelar</button>
+      <div v-if="collagePick" :ref="observeGuide" class="collage-pick card" data-testid="pool-collage-bar" :data-count="collagePick.length" :data-layout="layoutId ?? ''">
+        <span class="collage-text" data-testid="pool-collage-text" :title="`Marca de 2 a 4 vídeos o fotos: cada uno irá en su hueco y en su pista de efectos (${collagePick.length === 1 ? '1 marcado' : `${collagePick.length} marcados`}).`">
+          Marca de 2 a 4 vídeos o fotos: cada uno irá en su hueco y en su pista de efectos ({{ collagePick.length === 1 ? '1 marcado' : `${collagePick.length} marcados` }}).
+        </span>
+        <div v-if="layoutChoices.length" class="collage-layouts" role="radiogroup" aria-label="Cómo se reparten" data-testid="pool-collage-layouts">
+          <button
+            v-for="l in layoutChoices"
+            :key="l.id"
+            class="layout-choice"
+            :class="{ on: layoutId === l.id }"
+            type="button"
+            role="radio"
+            :aria-checked="layoutId === l.id"
+            :aria-label="suggested?.layoutId === l.id ? `${l.name} (te propongo esta)` : l.name"
+            :title="l.name"
+            :data-testid="`pool-layout-${l.id}`"
+            @click="chosenLayout = l.id"
+          >
+            <LayoutIcon :layout-id="l.id" :aspect="frameAspect" :width="40" />
+            <span v-if="suggested?.layoutId === l.id && layoutChoices.length > 1" class="suggest" data-testid="pool-layout-suggested">Te propongo esta</span>
+          </button>
+        </div>
+        <span class="collage-actions">
+          <button class="btn small primary" type="button" :disabled="collagePick.length < MIN_COLLAGE_CELLS || !layoutId" data-testid="pool-collage-make" @click="makeCollage">
+            <AppIcon name="collage" />
+            Hacer un collage con estos
+          </button>
+          <button class="btn small quiet" type="button" data-testid="pool-collage-cancel" @click="collagePick = null">Cancelar</button>
+        </span>
       </div>
-      <p v-else class="muted pool-empty" data-testid="pool-empty">Aquí saldrán los vídeos, sonidos e imágenes que traigas a este vídeo, para volver a usarlos.</p>
+      <p v-if="!pool.length" class="muted pool-empty" data-testid="pool-empty">Aquí saldrán los vídeos, sonidos e imágenes que traigas a este vídeo, para volver a usarlos.</p>
       <ul v-if="pool.length" class="pool" data-testid="pool-list">
         <li
           v-for="m in pool"
@@ -535,6 +653,7 @@ function poolThumb(m: MediaEntry): string | null {
           :data-kind="m.kind"
           :data-uses="usesOf(m.path)"
           data-testid="pool-item"
+          @pointerdown="!isLost(m.path) && cardDown({ type: 'pool', entry: m }, $event)"
           @pointerenter="onEnter($event, poolKey(m))"
           @pointerleave="onLeave($event, poolKey(m))"
         >
@@ -574,11 +693,25 @@ function poolThumb(m: MediaEntry): string | null {
             <span v-if="isLost(m.path)" class="pool-lost" data-testid="pool-lost">No lo encuentro: puede que se haya movido o borrado.</span>
           </span>
           <span class="pool-buttons">
-            <label v-if="collagePick && collageable(m)" class="pool-check" data-testid="pool-collage-check">
-              <input type="checkbox" :checked="collagePick.includes(m.path)" :disabled="!collagePick.includes(m.path) && collagePick.length >= MAX_COLLAGE_CELLS" @change="toggleCollagePick(m.path)" />
+            <!-- Haciendo un collage, solo la casilla (lo demás se esconde para no confundir). -->
+            <!-- Un botón (y no una casilla del navegador): así también se marca con Tab e Intro. -->
+            <button
+              v-if="collagePick && collageable(m)"
+              class="btn small pool-check"
+              :class="{ on: collagePick.includes(m.path) }"
+              type="button"
+              role="checkbox"
+              :aria-checked="collagePick.includes(m.path)"
+              :disabled="!collagePick.includes(m.path) && collagePick.length >= MAX_COLLAGE_CELLS"
+              :aria-label="`Para el collage: «${baseName(m.path)}»`"
+              data-testid="pool-collage-check"
+              @click="toggleCollagePick(m.path)"
+            >
+              <span class="box" aria-hidden="true"><AppIcon v-if="collagePick.includes(m.path)" name="check" :size="16" /></span>
               Para el collage
-            </label>
-            <button v-if="isLost(m.path)" class="btn small primary" type="button" data-testid="pool-relink" @click="store.relink(m.path)">
+            </button>
+            <template v-else-if="collagePick" />
+            <button v-else-if="isLost(m.path)" class="btn small primary" type="button" data-testid="pool-relink" @click="store.relink(m.path)">
               <AppIcon name="relink" />
               Buscarlo
             </button>
@@ -622,18 +755,15 @@ function poolThumb(m: MediaEntry): string | null {
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
-.head {
+.lib-title {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 8px 4px 14px;
-}
-.head h2 {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 18px;
+  gap: 6px;
+  margin-right: auto;
+  padding: 0 8px 0 4px;
+  font-size: 17px;
+  white-space: nowrap;
+  color: var(--text);
 }
 .btn.small {
   min-height: 40px;
@@ -643,6 +773,7 @@ function poolThumb(m: MediaEntry): string | null {
 }
 .tabs {
   display: flex;
+  align-items: center;
   gap: 4px;
   padding: 4px 10px 0;
   border-bottom: 1px solid var(--border);
@@ -862,6 +993,14 @@ function poolThumb(m: MediaEntry): string | null {
   padding: 10px 12px 0;
   font-size: 16px;
 }
+.computer.picking {
+  /* Con la guía, el panel entero se desplaza (la lista no tiene un alto propio): todo se alcanza. */
+  overflow-y: auto;
+}
+.computer.picking .pool {
+  flex: none;
+  overflow: visible;
+}
 .computer-head {
   display: flex;
   align-items: center;
@@ -982,7 +1121,14 @@ function poolThumb(m: MediaEntry): string | null {
   justify-content: space-between;
   gap: 8px;
 }
+/* La barra de la guía (distribuciones y «Hacer un collage con estos») se queda a la vista al bajar por la lista. */
 .collage-pick {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm, 0 1px 3px rgb(0 0 0 / 0.12));
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -990,18 +1136,67 @@ function poolThumb(m: MediaEntry): string | null {
   padding: 8px 10px;
   font-size: 14px;
 }
-.pool-check {
-  display: inline-flex;
-  align-items: center;
+.collage-text {
+  /* Una línea: la barra fija no debe comerse la lista en ventanas bajas (el texto entero, en el título). */
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.collage-layouts {
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  min-height: 36px;
-  font-size: 14px;
-  font-weight: 600;
+  width: 100%;
+}
+.layout-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
   cursor: pointer;
 }
-.pool-check input {
+.layout-choice.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.layout-choice .suggest {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.collage-actions {
+  display: flex;
+  gap: 8px;
+}
+.pool-check {
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.pool-check .box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 20px;
   height: 20px;
+  border-radius: 4px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+}
+.pool-check.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.pool-check.on .box {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
 }
 .pool-buttons {
   grid-area: buttons;
@@ -1039,11 +1234,14 @@ function poolThumb(m: MediaEntry): string | null {
   white-space: nowrap;
 }
 /* Panel estrecho (ventana de 1100 px): todo un poco más compacto para que quepa en una línea. */
-@container (max-width: 440px) {
-  .head h2 {
-    font-size: 16.5px;
-    white-space: nowrap;
+@container (max-width: 520px) {
+  .lib-title {
+    font-size: 0;
+    gap: 0;
+    padding: 0 4px 0 2px;
   }
+}
+@container (max-width: 440px) {
   .tabs {
     gap: 0;
     padding: 4px 6px 0;
@@ -1073,10 +1271,6 @@ function poolThumb(m: MediaEntry): string | null {
  * se aprieta para dejar sitio a la lista: buscador y categoría en una sola fila, y menos aire.
  */
 @media (max-height: 860px) {
-  .head {
-    padding-top: 4px;
-    padding-bottom: 0;
-  }
   .btn.small {
     min-height: 36px;
   }

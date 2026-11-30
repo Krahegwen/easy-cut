@@ -62,19 +62,23 @@ useShortcuts({
   gap: 8px;
   flex-wrap: wrap;
 }
-/* En la columna de la derecha de «Tu vídeo»: uno debajo de otro. */
+/* En «Tu vídeo», encima de la biblioteca: compacto, en una línea si cabe (no tapa el buscador). */
 .compact {
-  flex-direction: column;
-  align-items: stretch;
-  padding: 14px;
-  gap: 10px;
+  gap: 6px 10px;
+  padding: 6px 8px 6px 12px;
 }
 .compact .text {
-  flex: none;
-  font-size: 16px;
-  align-items: flex-start;
+  flex: 1 1 180px;
+  font-size: 14.5px;
+  gap: 6px;
 }
 .compact .actions {
-  flex-direction: column;
+  gap: 4px;
+}
+.compact .btn {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 14.5px;
+  gap: 6px;
 }
 </style>

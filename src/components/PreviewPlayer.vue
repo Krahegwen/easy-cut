@@ -1069,13 +1069,24 @@ watch(fullscreen, () => void nextTick(paintBackground))
 
 // ------------------------------------------------------------------ montaje
 
+/**
+ * Lo que ocupa el reproductor alrededor del escenario (márgenes y controles): «Tu vídeo» lo usa para ceñir el
+ * reproductor al marco del vídeo (sin franjas a los lados). No cambia con el ancho (los controles van en una línea).
+ */
+const chrome = ref({ width: 0, height: 0 })
 let observer: ResizeObserver | null = null
 onMounted(() => {
   observer = new ResizeObserver(() => {
     const el = stage.value
     if (el) stageSize.value = { width: el.clientWidth, height: el.clientHeight }
+    const r = root.value
+    if (el && r && !fullscreen.value) {
+      const next = { width: r.clientWidth - el.clientWidth, height: r.clientHeight - el.clientHeight }
+      if (next.width !== chrome.value.width || next.height !== chrome.value.height) chrome.value = next
+    }
   })
   if (stage.value) observer.observe(stage.value)
+  if (root.value) observer.observe(root.value)
   locateAt(0)
   void activate(false)
 })
@@ -1110,6 +1121,7 @@ defineExpose({
   toggleFullscreen,
   reviewRate,
   setReviewRate,
+  chrome,
 })
 </script>
 
@@ -1130,6 +1142,7 @@ defineExpose({
     :data-cover-ms="coverActualMs ?? ''"
     :data-cover-expected-ms="coverExpectedMs ?? ''"
     :data-main-muted="tracks && project.mainMuted ? '1' : '0'"
+    :data-main-hidden="tracks && project.mainHidden ? '1' : '0'"
     :data-clip-fade="clipFade.toFixed(3)"
     :data-join-progress="joinNow ? joinNow.style.progress.toFixed(3) : ''"
     :data-join-kind="joinNow ? joinNow.join.join.kind : ''"
@@ -1139,7 +1152,7 @@ defineExpose({
     <div ref="stage" class="stage">
       <div
         class="frame"
-        :class="{ pannable }"
+        :class="{ pannable, 'main-hidden': tracks && project.mainHidden }"
         :style="{ width: `${frame.width}px`, height: `${frame.height}px` }"
         data-testid="preview-frame"
         @pointerdown="panDown"
@@ -1394,6 +1407,10 @@ defineExpose({
   inset: 0;
   pointer-events: none;
 }
+/* La fila «Vídeo» oculta: la imagen de los trozos no se ve (negro; siguen sonando). Lo de las pistas, sí. */
+.frame.main-hidden .clip-layer > * {
+  visibility: hidden;
+}
 .video.inset {
   /* Encima, como al guardar: sin sombra (el fichero no la lleva). */
   box-shadow: none;
@@ -1608,8 +1625,29 @@ defineExpose({
     display: none;
   }
 }
+/*
+ * Reproductor estrecho (en «Tu vídeo» se ciñe al marco, con un mínimo para los controles): «Reproducir» en icono y
+ * tecla (el nombre accesible lo dice) y el reloj más justo; la barra de posición nunca baja de lo que se puede usar.
+ */
+.controls > .position-bar {
+  min-width: 120px;
+}
+@container preview (max-width: 760px) {
+  .play span {
+    display: none;
+  }
+  .play {
+    min-width: 0;
+    padding: 0 14px;
+  }
+  .clock {
+    min-width: 0;
+    font-size: 15px;
+  }
+}
 /* A pantalla completa hay sitio (las consultas de contenedor siguen mirando la columna de «Tu vídeo»). */
-.player.is-fullscreen .review-label {
+.player.is-fullscreen .review-label,
+.player.is-fullscreen .play span {
   display: inline;
 }
 /* En «Tu vídeo» la vista previa se puede encoger (divisor): baja, los controles ocupan menos alto. */

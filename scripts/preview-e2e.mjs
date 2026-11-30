@@ -447,7 +447,17 @@ try {
   // El nombre y cada botón por separado (sus textos van pegados en el DOM, sin espacios entre ellos).
   const reviewText = await app.evaluate('const g = document.querySelector("[data-testid=review-rate]"); return g ? [...g.querySelectorAll(".review-label, button")].map((e) => e.textContent.trim()).join(" ") : null')
   check('«Repasar más rápido» se llama así y ofrece 1×, 1,5× y 2×', reviewText === 'Repasar más rápido 1× 1,5× 2×', reviewText ?? '(no está)')
-  check('A 1280×800 el nombre «Repasar más rápido» se ve', await reachable('[data-testid=review-rate] .review-label'))
+  // El reproductor se ciñe al marco: a 1280×800 va estrecho y el nombre se esconde (el grupo lo sigue diciendo); con
+  // una ventana grande, se ve.
+  {
+    const groupName = await app.evaluate('return document.querySelector("[data-testid=review-rate]").getAttribute("aria-label")')
+    await app.setViewport(2400, 1300)
+    await sleep(400)
+    const wide = await reachable('[data-testid=review-rate] .review-label')
+    await app.setViewport(1280, 800)
+    await sleep(400)
+    check('El nombre «Repasar más rápido» se ve con sitio (2400×1300) y el grupo lo dice siempre', wide && /^Repasar más rápido/.test(groupName ?? ''), `${wide} · ${groupName}`)
+  }
   check('A 1× no hay aviso', !(await app.evaluate('return !!document.querySelector("[data-testid=review-notice]")')))
 
   for (const rate of [1.5, 2]) {

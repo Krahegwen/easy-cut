@@ -48,6 +48,8 @@ function check(name, ok, detail = '') {
 const media = {
   horizontal: resolve(opts.media, 'src-horizontal-1080p30.mp4'),
   silence: resolve(opts.media, 'src-silence-middle-720p30.mp4'),
+  vertical: resolve(opts.media, 'src-vertical-1080x1920-60.mp4'),
+  noAudio: resolve(opts.media, 'src-no-audio-720p30.mp4'),
 }
 for (const p of Object.values(media)) if (!existsSync(p)) throw new Error(`Falta ${p}: ejecuta pnpm test:ffmpeg`)
 if (!existsSync(resolve('library', 'dist', 'ding.m4a'))) throw new Error('Falta la biblioteca local: ejecuta node scripts/build-library.mjs')
@@ -166,12 +168,12 @@ async function blockCenter(itemId) {
   return app.center(`[data-testid=track-item][data-item-id="${itemId}"]`)
 }
 
-/** Esc hasta cerrar la biblioteca (el primero puede cerrar el aviso de «Puesto en…»). */
+/**
+ * La biblioteca ya no se cierra (está siempre a la derecha): se saca el foco del buscador, si lo tiene, y se cierra el
+ * aviso de «Puesto en…» (antes lo cerraba el primer Esc).
+ */
 async function closeLibraryWithEsc() {
-  for (let i = 0; i < 3 && (await app.evaluate('return !!document.querySelector("[data-testid=library-panel]")')); i++) {
-    await app.key('Escape')
-    await sleep(150)
-  }
+  await app.evaluate('document.activeElement?.blur(); window.__easyCut.store.hideToast(); return true')
 }
 
 async function selectItem(itemId) {
@@ -235,7 +237,7 @@ async function libraryCategoryShots(size) {
 const moveMouse = (x, y) => app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 })
 /** Lleva el ratón a la cabecera de la biblioteca (fuera de cualquier tarjeta). */
 async function mouseAway() {
-  const c = await app.center('[data-testid=library-panel] .head h2')
+  const c = await app.center('[data-testid=library-panel] .lib-title')
   await moveMouse(c.x, c.y)
 }
 async function hoverCard(id, part = '.info') {
@@ -340,11 +342,11 @@ async function effectHoverTests() {
 /** Nada cortado ni tapado en la vista de pistas, la barra del elemento y la biblioteca. */
 async function layoutIsClean(where) {
   const res = await app.evaluate(`const bad = [];
-    const sel = '[data-testid=item-bar] .btn, [data-testid=fx-panel] .btn, [data-testid=fx-panel] .seg, [data-testid=tracks-view] .zbtn, [data-testid=track-header] .mini, [data-testid=main-header] .mini, [data-testid=library-panel] .btn, [data-testid=library-panel] .tab, [data-testid=clip-panel] .btn';
+    const sel = '[data-testid=selection-bar] .btn, [data-testid=tracks-view] .zbtn, [data-testid=track-header] .mini, [data-testid=main-header] .mini, [data-testid=library-panel] .btn, [data-testid=library-panel] .tab, [data-testid=shapes] .shape';
     // Lo que está fuera de la vista dentro de una lista que se desplaza no cuenta (no está cortado: se desplaza).
     const clippedByScroll = (el, r) => { for (let p = el.parentElement; p; p = p.parentElement) { const o = getComputedStyle(p).overflowY; if (o === 'auto' || o === 'scroll') { const pr = p.getBoundingClientRect(); return r.top < pr.top - 0.5 || r.bottom > pr.bottom + 0.5 } } return false };
     for (const el of document.querySelectorAll(sel)) {
-      const r = el.getBoundingClientRect(); if (r.width === 0 || clippedByScroll(el, r)) continue;
+      const r = el.getBoundingClientRect(); if (r.width === 0 || clippedByScroll(el, r) || el.closest('.measure') || getComputedStyle(el).visibility === 'hidden') continue;
       if (el.scrollWidth > el.clientWidth + 1) bad.push('cortado: ' + el.innerText.trim());
       if (r.right > window.innerWidth + 0.5 || r.bottom > window.innerHeight + 0.5) bad.push('fuera de la ventana: ' + el.innerText.trim());
       const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -422,13 +424,25 @@ try {
     'Sin pistas, «Tu vídeo» abre ya en la vista de pistas: solo la fila «Vídeo» con sus 3 trozos',
     (await app.evaluate('return !!document.querySelector("[data-testid=tracks-view]") && !document.querySelector("[data-testid=clip-strip]") && document.querySelectorAll("[data-testid=track-row]").length === 0 && document.querySelectorAll("[data-testid^=clip-block-]").length === 3')) === true,
   )
-  check('En la columna derecha, «Añadir sonidos y efectos»', (await app.text('[data-testid=add-sounds-effects]')) === 'Añadir sonidos y efectos')
+  check('A la derecha de la vista previa, siempre, la «Biblioteca» (sin paso intermedio)', (await app.text('[data-testid=library-panel] .lib-title')) === 'Biblioteca' && !(await app.evaluate('return !!document.querySelector("[data-testid=add-sounds-effects], [data-testid=library-close]")')))
+  {
+    await app.key('b')
+    const focused = await app.evaluate('return document.activeElement?.dataset.testid ?? null')
+    await app.key('Escape')
+    const after = await app.evaluate('return { focus: document.activeElement?.dataset.testid ?? null, lib: !!document.querySelector("[data-testid=library-panel]"), screen: !!document.querySelector("[data-testid=editor]") }')
+    check('B lleva al buscador de la biblioteca; Esc solo sale del cuadro (la biblioteca no se cierra)', focused === 'library-search' && after.focus !== 'library-search' && after.lib && after.screen, JSON.stringify({ focused, after }))
+    await app.key('F1')
+    await waitScreen('keys-panel')
+    const panel = await app.text('[data-testid=keys-panel]')
+    await app.key('Escape')
+    check('En «Teclas», B es «buscar en la biblioteca»', /buscar en la biblioteca/i.test(panel ?? ''), (panel ?? '').match(/.{0,20}buscar en la biblioteca.{0,10}/i)?.[0] ?? '')
+  }
   check('Sin conmutador tarjetas / pistas ni atajo V', !(await app.evaluate('return !!document.querySelector("[data-testid=view-cards], [data-testid=view-tracks]") || window.__easyCut.shortcuts().some((s) => s.keys.includes("v"))')))
   await shot('tracks-00-sin-pistas.png')
   await visibleKeyHintsAreShortcuts('«Tu vídeo» sin pistas')
 
   // --- Biblioteca: sonidos (escuchar y «Poner aquí»)
-  await app.click('[data-testid=add-sounds-effects]')
+  await waitScreen('library-panel')
   await waitScreen('library-panel')
   const soundCount = await app.evaluate('return document.querySelectorAll("[data-testid=library-asset]").length')
   check('La biblioteca enseña los sonidos', soundCount >= 6, `${soundCount} sonidos`)
@@ -472,7 +486,7 @@ try {
     const c = await clipStarts()
     check('Y pegado al trozo de debajo (el 2, a 2 s de su principio)', ding.anchor.clipId === c[1].id && Math.abs(ding.anchor.offsetMs - 2000) < 50, JSON.stringify(ding.anchor))
     check('Al poner lo primero, aparece su pista debajo de la fila «Vídeo»', (await app.evaluate('const v = document.querySelector("[data-testid=video-row]").getBoundingClientRect(); const rows = [...document.querySelectorAll("[data-testid=track-row]")]; return rows.length === 1 && rows[0].getBoundingClientRect().top >= v.bottom - 1')) === true)
-    check('Y queda elegido (su barra sale al cerrar la biblioteca)', (await S('return tracks.selectedItemId.value')) === ding.id && !(await app.text('[data-testid=item-bar]')))
+    check('Y queda elegido, con su barra debajo', (await S('return tracks.selectedItemId.value')) === ding.id && !!(await app.evaluate('return document.querySelector("[data-testid=item-bar]")')))
   }
 
   // --- Biblioteca: efectos (probar sobre mi vídeo y «Poner aquí»)
@@ -541,9 +555,8 @@ try {
     check('Y lo para', (await libAudio()).paused)
     await shot('lib-de-mi-ordenador-1280.png')
   }
-  // Esc cierra primero el aviso abierto («Puesto en…») y después la biblioteca.
   await closeLibraryWithEsc()
-  check('Esc cierra la biblioteca', !(await app.evaluate('return !!document.querySelector("[data-testid=library-panel]")')))
+  check('La biblioteca se queda a la vista (ya no se cierra)', await app.evaluate('return !!document.querySelector("[data-testid=library-panel]")'))
   await sleep(500)
   await shot('tracks-03-pistas.png')
   await layoutIsClean('pistas a 1280×800')
@@ -618,27 +631,216 @@ try {
     check('«Repetir»: hasta el final del vídeo', rep.item.repeat && rep.item.durationMs === null && rep.end === (await S('return store.durationMs.value')), `${rep.start}–${rep.end}`)
   }
 
-  // --- Silenciar / ocultar pistas y la fila principal; quitar pista y deshacer
+  // --- La barra de lo elegido: siempre, con el mismo alto, y los botones comunes siempre en el mismo sitio
+  {
+    const bar = () =>
+      app.evaluate(`const b = document.querySelector('[data-testid=selection-bar]'); const r = b.getBoundingClientRect();
+        const row = b.querySelector('.bar-row'); const btns = [...b.querySelectorAll('.bar-row .btn')].filter((e) => !e.closest('.measure') && e.getBoundingClientRect().width > 0);
+        const lines = new Set(btns.map((e) => Math.round(e.getBoundingClientRect().top)));
+        const head = b.querySelector('[data-testid=selection-head]');
+        return { mode: b.dataset.mode, h: Math.round(r.height), lines: lines.size, overflow: row.scrollWidth > row.clientWidth + 1, headW: Math.round(head.getBoundingClientRect().width),
+          commons: Object.fromEntries([...b.querySelectorAll('[data-common]')].map((e) => [e.dataset.common, Math.round(e.getBoundingClientRect().left)])),
+          icon: head.querySelector('[data-icon]')?.dataset.icon ?? null, more: Number(b.querySelector('[data-testid=bar-more]')?.dataset.count ?? 0) }`)
+    for (const [w, h] of [[1280, 800], [1100, 700], [2000, 1100]]) {
+      await app.setViewport(w, h)
+      await sleep(300)
+      const seen = []
+      await S('tracks.select(null); store.select(null); return true')
+      await sleep(150)
+      seen.push(await bar())
+      await S('store.select(store.project.value.clips[0].id); return true')
+      await sleep(150)
+      seen.push(await bar())
+      await S('tracks.select(args.id); return true', { id: musicId })
+      await sleep(150)
+      seen.push(await bar())
+      await S('tracks.select(args.id); return true', { id: fxId })
+      await sleep(150)
+      seen.push(await bar())
+      if (w === 1280) await shot('tracks-bar-efecto-1280.png')
+      if (w === 1100) await shot('tracks-bar-efecto-1100.png')
+      const heights = new Set(seen.map((x) => x.h))
+      check(`Barra de lo elegido: mismo alto con nada, un trozo, un sonido y un efecto (${w}×${h})`, heights.size === 1 && seen.every((x) => x.lines <= 1 && !x.overflow), seen.map((x) => `${x.mode} ${x.h} px${x.more ? ` (+${x.more} en «Más»)` : ''}`).join(' · '))
+      const withCommons = seen.filter((x) => x.mode !== 'empty')
+      const same = ['fades', 'start', 'end', 'split', 'remove'].every((k) => new Set(withCommons.map((x) => x.commons[k])).size === 1)
+      const heads = new Set(withCommons.map((x) => x.headW))
+      check(`Los comunes (aparecer, empieza, termina, partir, quitar) no cambian de x y el texto de la izquierda tiene ancho fijo (${w}×${h})`, same && heads.size === 1, JSON.stringify(withCommons.map((x) => x.commons)))
+      if (w === 1280) {
+        check('Icono de vídeo en el trozo y de sonido en el sonido (barra)', seen[1].icon === 'video' && seen[2].icon === 'audio', `${seen[1].icon} / ${seen[2].icon}`)
+        const blocks = await app.evaluate(`return { clip: document.querySelector('[data-testid=clip-block-1] .clip-number [data-icon]')?.dataset.icon, sound: document.querySelector('[data-testid=track-item][data-item-id="${musicId}"] .label [data-icon]')?.dataset.icon }`)
+        check('Y en los bloques de las pistas', blocks.clip === 'video' && blocks.sound === 'audio', JSON.stringify(blocks))
+      }
+    }
+    await app.setViewport(1100, 700)
+    await sleep(300)
+    await S('tracks.select(args.id); return true', { id: fxId })
+    await sleep(200)
+    // «Más»: un desplegable accesible con teclado; Esc lo cierra; lo de dentro sigue con su tecla.
+    const more = await bar()
+    if (more.more > 0) {
+      await app.click('[data-testid=bar-more]')
+      const menu = await app.evaluate('const m = document.querySelector("[data-testid=bar-more-menu]"); return m ? { role: m.getAttribute("role"), items: [...m.querySelectorAll("[role=menuitem]")].map((b) => b.getAttribute("aria-label")), focus: document.activeElement?.getAttribute("role") } : null')
+      await shot('tracks-bar-mas-1100.png')
+      await app.key('ArrowDown')
+      await app.key('Escape')
+      const closed = await app.evaluate('return !document.querySelector("[data-testid=bar-more-menu]") && !!window.__easyCut.tracks.selectedItemId.value')
+      check('«Más» abre un menú con lo que no cabe (foco dentro) y Esc lo cierra sin dejar de elegir', !!menu && menu.role === 'menu' && menu.items.length === more.more && menu.focus === 'menuitem' && closed, JSON.stringify(menu))
+      const keys = await app.evaluate('return window.__easyCut.shortcuts().filter((s) => s.enabled).map((s) => s.label)')
+      check('Las teclas de lo que va en «Más» siguen valiendo (D, M)', keys.includes('D') && keys.includes('M'), keys.join(' '))
+    } else check('«Más» a 1100 px con un efecto', false, 'no hay nada en «Más»')
+    await app.setViewport(1280, 800)
+    await sleep(300)
+    await selectItem(musicId)
+  }
+
+  // --- Arrastrar desde la biblioteca a las pistas y a la fila «Vídeo»
+  {
+    await app.click('[data-testid=library-tab-sounds]')
+    await sleep(300)
+    const px = await pxPerSec()
+    const rowOf = (trackId) => app.evaluate('const r = document.querySelector(`[data-testid=track-row][data-track-id="${args.t}"]`).getBoundingClientRect(); return { l: r.left, y: r.top + r.height / 2, r: r.right }', { t: trackId })
+    const dingTrack = (await items()).find((i) => i.id === dingId).track
+    const c3 = (await clipStarts())[2].start
+    const n0 = (await items()).length
+    const past0 = await S('return store.history.value.past.length')
+    const card = await app.center('[data-testid=library-asset][data-asset-id="ding"] .info')
+    let row = await rowOf(dingTrack)
+    // Cerca del principio del trozo 3 (4 px más allá): el imán lo pega ahí.
+    const target = { x: row.l + (c3 / 1000) * px + 4, y: row.y }
+    const release = await app.drag({ x: card.x, y: card.y }, target, 16, { hold: true })
+    await sleep(200)
+    const mid = await app.evaluate('const g = document.querySelector("[data-testid=library-drag-ghost]"); return { ghost: g?.dataset.ok ?? null, text: g?.innerText.replace(/\\s+/g, " ") ?? "", row: document.querySelector(".row.drop-ok")?.dataset.trackId ?? null, shadow: !!document.querySelector("[data-testid=drop-ghost]"), guide: !!document.querySelector("[data-testid=snap-guide]") }')
+    check('Arrastrando una tarjeta: un fantasma sigue al puntero, la pista de destino resaltada, su sombra y la guía del imán', mid.ghost === '1' && mid.row === dingTrack && mid.shadow && mid.guide, JSON.stringify(mid))
+    await shot('tracks-arrastrar-desde-biblioteca.png')
+    await release()
+    await app.waitFor(`return window.__easyCut.domain.resolveTracks(window.__easyCut.store.project.value).length === ${n0 + 1}`, { timeoutMs: 15_000, what: 'ding soltado' })
+    const dropped = (await items()).find((i) => i.item.source.assetId === 'ding' && i.id !== dingId)
+    check('Soltado en esa pista, en el instante del imán (principio del trozo 3), en un paso de deshacer', !!dropped && dropped.track === dingTrack && dropped.start === c3 && (await S('return store.history.value.past.length')) === past0 + 1, JSON.stringify({ start: dropped?.start, c3, track: dropped?.track }))
+    await app.key('z', { ctrl: true })
+    // Con Alt, sin imán.
+    const card2 = await app.center('[data-testid=library-asset][data-asset-id="ding"] .info')
+    row = await rowOf(dingTrack)
+    await app.drag({ x: card2.x, y: card2.y }, { x: row.l + (c3 / 1000) * px + 4, y: row.y }, 16, { alt: true })
+    await app.waitFor(`return window.__easyCut.domain.resolveTracks(window.__easyCut.store.project.value).length === ${n0 + 1}`, { timeoutMs: 15_000, what: 'ding soltado con Alt' })
+    const free = (await items()).find((i) => i.item.source.assetId === 'ding' && i.id !== dingId)
+    check('Con Alt, sin imán (donde se suelta)', !!free && free.start !== c3 && Math.abs(free.start - c3 - (4 / px) * 1000) < (3 / px) * 1000 + 20, `${free?.start} (trozo 3 en ${c3})`)
+    await app.key('z', { ctrl: true })
+    // Un sonido sobre una pista de efectos: no vale (y se ve), y al soltar no pasa nada.
+    const fxTrack = (await items()).find((i) => i.id === fxId).track
+    const fxRow = await rowOf(fxTrack)
+    const card3 = await app.center('[data-testid=library-asset][data-asset-id="ding"] .info')
+    const past1 = await S('return store.history.value.past.length')
+    const rel3 = await app.drag({ x: card3.x, y: card3.y }, { x: fxRow.l + 200, y: fxRow.y }, 12, { hold: true })
+    await sleep(150)
+    const bad = await app.evaluate('return { ghost: document.querySelector("[data-testid=library-drag-ghost]")?.dataset.ok ?? null, row: !!document.querySelector(".row.drop-bad") }')
+    await rel3()
+    await sleep(500)
+    check('Un sonido sobre una pista de efectos: se ve que no vale y al soltar no pasa nada', bad.ghost === '0' && bad.row && (await S('return store.history.value.past.length')) === past1, JSON.stringify(bad))
+    // Un clic en la tarjeta no es un arrastre (y su botón sigue).
+    check('Tras soltar no queda nada arrastrándose', !(await S('return !!tracks.libraryDrag.value')))
+    // «De mi ordenador»: un vídeo a la fila «Vídeo», como trozo, en la junta más cercana.
+    await app.click('[data-testid=library-tab-computer]')
+    await sleep(300)
+    const clips0 = await clipStarts()
+    const poolSel = '[data-testid=pool-item][data-kind=video] .pool-info'
+    const from = await app.center(poolSel)
+    const vr = await app.evaluate('const r = document.querySelector("[data-testid=video-row]").getBoundingClientRect(); return { l: r.left, y: r.top + r.height / 2 }')
+    const near = clips0[1].start + 700
+    const rel4 = await app.drag({ x: from.x, y: from.y }, { x: vr.l + (near / 1000) * px, y: vr.y }, 14, { hold: true })
+    await sleep(150)
+    const vmid = await app.evaluate('return { ghost: document.querySelector("[data-testid=library-drag-ghost]")?.dataset.ok ?? null, join: !!document.querySelector("[data-testid=drop-join]") }')
+    await rel4()
+    await app.waitFor(`return window.__easyCut.store.project.value.clips.length === ${clips0.length + 1}`, { timeoutMs: 20_000, what: 'trozo soltado' })
+    const clips1 = await clipStarts()
+    check('Un vídeo de «De mi ordenador» soltado en la fila «Vídeo»: trozo nuevo en la junta más cercana (la 2.ª), en un paso', vmid.ghost === '1' && vmid.join && clips1[1].id !== clips0[1].id && clips1[2].id === clips0[1].id, JSON.stringify({ vmid, ids: clips1.map((c) => c.path.split(/[\\/]/).pop()) }))
+    await app.key('z', { ctrl: true })
+    check('Y se deshace', (await clipStarts()).length === clips0.length)
+    // Soltar ficheros del Explorador encima de la biblioteca: a «De mi ordenador», sin ponerlos en el vídeo.
+    await app.click('[data-testid=library-tab-sounds]')
+    await sleep(200)
+    const lib = await app.center('[data-testid=library-grid]')
+    const before = { pool: await S('return store.project.value.media.length'), items: (await items()).length, clips: (await clipStarts()).length }
+    await app.evaluate('window.__easyCut.dropFiles(args.p, args.at, { hoverOnly: true }); return true', { p: [media.vertical], at: { x: lib.x, y: lib.y } })
+    await sleep(100)
+    const hint = await app.evaluate('const h = document.querySelector("[data-testid=drop-hint]"); return h ? { target: h.dataset.target, text: h.innerText } : null')
+    await app.evaluate('window.__easyCut.dropFiles(args.p, args.at); return true', { p: [media.vertical], at: { x: lib.x, y: lib.y } })
+    await app.waitFor('return window.__easyCut.store.project.value.media.some((m) => m.path === args.p)', { args: { p: media.vertical }, timeoutMs: 15_000, what: 'traído a «De mi ordenador»' })
+    const afterDrop = { pool: await S('return store.project.value.media.length'), items: (await items()).length, clips: (await clipStarts()).length, tab: await S('return tracks.libraryTab.value'), toast: await app.text('[data-testid=toast]') }
+    check('Soltar ficheros sobre la biblioteca: el aviso lo dice y van a «De mi ordenador» sin ponerlos en el vídeo', hint?.target === 'pool' && afterDrop.pool === before.pool + 1 && afterDrop.items === before.items && afterDrop.clips === before.clips && afterDrop.tab === 'computer' && /De mi ordenador/.test(afterDrop.toast ?? ''), JSON.stringify({ hint, before, afterDrop }))
+    await shot('tracks-soltar-en-biblioteca.png')
+    // Encima de una pista: a las pistas (como siempre); en el resto, como trozos al final.
+    const tr = await rowOf(dingTrack)
+    await app.evaluate('window.__easyCut.dropFiles(args.p, args.at); return true', { p: [music], at: { x: tr.l + 50, y: tr.y } })
+    await app.waitFor(`return window.__easyCut.domain.resolveTracks(window.__easyCut.store.project.value).length === ${before.items + 1}`, { timeoutMs: 15_000, what: 'soltado en una pista' })
+    check('Soltar ficheros encima de una pista: a las pistas', true)
+    await app.key('z', { ctrl: true })
+    const pv = await app.center('[data-testid=preview-frame]')
+    await app.evaluate('window.__easyCut.dropFiles(args.p, args.at); return true', { p: [media.noAudio], at: { x: pv.x, y: pv.y } })
+    await app.waitFor(`return window.__easyCut.store.project.value.clips.length === ${before.clips + 1}`, { timeoutMs: 20_000, what: 'soltado como trozo' })
+    check('Soltar ficheros en la vista previa: como trozo al final', (await clipStarts()).at(-1).path === media.noAudio)
+    await app.key('z', { ctrl: true })
+    await app.click('[data-testid=library-tab-sounds]')
+    await selectItem(musicId)
+  }
+
+  // --- Silenciar / ocultar en todas las cabeceras (pistas de sonido, de efectos y la fila «Vídeo»); quitar pista
   {
     const musicTrack = (await items()).find((i) => i.id === musicId).track
     await seekTo(20_000)
     const mounted = () => app.evaluate('return [...document.querySelectorAll("[data-testid=track-sound]")].map((a) => a.dataset.itemId)')
+    const rowState = (id) =>
+      app.evaluate(
+        `const v = args.id === 'video';
+        const r = v ? document.querySelector('[data-testid=video-row]') : document.querySelector('[data-testid=track-row][data-track-id="' + args.id + '"]');
+        const h = v ? document.querySelector('[data-testid=main-header]') : document.querySelector('[data-testid=track-header][data-track-id="' + args.id + '"]');
+        const it = r.querySelector('.item, .clip-block');
+        return { off: r.classList.contains('off'), muted: r.classList.contains('muted'), opacity: it ? Number(getComputedStyle(it).opacity) : null, mute: h.querySelector('[data-testid$=-mute]').getAttribute('aria-pressed'), hide: h.querySelector('[data-testid$=-hide]').getAttribute('aria-pressed') }`,
+        { id },
+      )
+    const headerSel = (t, what) => `[data-testid=track-header][data-track-id="${t}"] [data-testid=track-${what}]`
     check('Antes de silenciar, su <audio> está montado en la vista previa', (await mounted()).includes(musicId), (await mounted()).join(','))
-    await app.click(`[data-testid=track-header][data-track-id="${musicTrack}"] [data-testid=track-toggle]`)
-    check('«Silenciar» la pista: muted y la fila atenuada', (await S('return store.project.value.tracks.find((t) => t.id === args.t).muted', { t: musicTrack })) && (await app.evaluate('return document.querySelector(`[data-testid=track-row][data-track-id="${args.t}"]`).classList.contains("off")', { t: musicTrack })))
+    // Pista de sonido: «Silenciar» la atenúa solo un poco (lo dice su botón); «Ocultar» la deja fuera (tampoco suena).
+    await app.click(headerSel(musicTrack, 'mute'))
+    const sMuted = await rowState(musicTrack)
+    check('Sonido, «Silenciar»: muted, la fila solo un poco atenuada y el botón pulsado', (await S('return store.project.value.tracks.find((t) => t.id === args.t).muted', { t: musicTrack })) && sMuted.muted && !sMuted.off && sMuted.opacity > 0.7 && sMuted.mute === 'true', JSON.stringify(sMuted))
     await sleep(400)
     check('Y deja de sonar al momento (se desmonta de la vista previa)', !(await mounted()).includes(musicId))
     await shot('tracks-05-pista-silenciada.png')
-    await app.click(`[data-testid=track-header][data-track-id="${musicTrack}"] [data-testid=track-toggle]`)
+    await app.click(headerSel(musicTrack, 'mute'))
+    await app.click(headerSel(musicTrack, 'hide'))
+    await sleep(400)
+    const sHidden = await rowState(musicTrack)
+    check('Sonido, «Ocultar»: fuera del vídeo (no suena) y la fila con aspecto de desactivada', (await S('return store.project.value.tracks.find((t) => t.id === args.t).hidden', { t: musicTrack })) && sHidden.off && sHidden.opacity < 0.6 && sHidden.hide === 'true' && !(await mounted()).includes(musicId), JSON.stringify(sHidden))
+    await shot('tracks-05c-pista-de-sonido-oculta.png')
+    await app.click(headerSel(musicTrack, 'hide'))
+    // Pista de efectos: «Ocultar» como siempre; «Silenciar», se sigue viendo pero sin sonido.
     const fxTrack = (await items()).find((i) => i.id === fxId).track
-    await app.click(`[data-testid=track-header][data-track-id="${fxTrack}"] [data-testid=track-toggle]`)
-    check('«Ocultar» la pista de efectos', await S('return store.project.value.tracks.find((t) => t.id === args.t).hidden', { t: fxTrack }))
-    await app.click(`[data-testid=track-header][data-track-id="${fxTrack}"] [data-testid=track-toggle]`)
+    await app.click(headerSel(fxTrack, 'hide'))
+    check('Efectos, «Ocultar»: hidden y la fila desactivada', (await S('return store.project.value.tracks.find((t) => t.id === args.t).hidden', { t: fxTrack })) && (await rowState(fxTrack)).off)
+    await app.click(headerSel(fxTrack, 'hide'))
+    await seekTo(26_000)
+    await app.click(headerSel(fxTrack, 'mute'))
+    await sleep(400)
+    const fxMuted = await app.evaluate(`const e = document.querySelector('[data-testid=track-effect][data-item-id="${fxId}"]'); return e ? { muted: e.muted, vis: getComputedStyle(e).visibility } : null`)
+    const fxRow = await rowState(fxTrack)
+    check('Efectos, «Silenciar»: muted, se sigue viendo en la vista previa y su vídeo no suena', (await S('return store.project.value.tracks.find((t) => t.id === args.t).muted', { t: fxTrack })) && fxMuted?.vis === 'visible' && fxMuted?.muted === true && fxRow.muted && !fxRow.off && fxRow.mute === 'true', JSON.stringify({ fxMuted, fxRow }))
+    await app.click(headerSel(fxTrack, 'mute'))
+    // La fila «Vídeo»: «Silenciar» y, nuevo, «Ocultar» (negro; se sigue oyendo).
     await app.click('[data-testid=main-mute]')
     await sleep(300)
-    const mainMuted = await app.evaluate('const p = document.querySelector("[data-testid=player]"); const v = [...document.querySelectorAll("[data-testid=preview-frame] video:not([data-testid])")]; return { attr: p.dataset.mainMuted, allMuted: v.every((x) => x.muted) }')
-    check('«Silenciar» la fila «Vídeo»: mainMuted y los vídeos de los trozos callados', mainMuted.attr === '1' && mainMuted.allMuted, JSON.stringify(mainMuted))
+    const mainMuted = await app.evaluate('const p = document.querySelector("[data-testid=player]"); const v = [...document.querySelectorAll("[data-testid=preview-frame] video[data-clip-video]")]; return { attr: p.dataset.mainMuted, allMuted: v.every((x) => x.muted) }')
+    const vMuted = await rowState('video')
+    check('«Silenciar» la fila «Vídeo»: mainMuted, los vídeos de los trozos callados y la fila apenas atenuada', mainMuted.attr === '1' && mainMuted.allMuted && vMuted.muted && !vMuted.off && vMuted.mute === 'true', JSON.stringify({ mainMuted, vMuted }))
     await app.click('[data-testid=main-mute]')
+    await seekTo(5000)
+    await app.click('[data-testid=main-hide]')
+    await sleep(400)
+    const hid = await app.evaluate('const p = document.querySelector("[data-testid=player]"); const layers = [...document.querySelectorAll("[data-testid=clip-layer] > video")]; const v = layers.find((x) => x.dataset.clipVideo !== undefined); return { attr: p.dataset.mainHidden, hidden: layers.every((x) => getComputedStyle(x).visibility === "hidden"), sounds: !!v && !v.muted }')
+    const vHidden = await rowState('video')
+    check('«Ocultar» la fila «Vídeo»: mainHidden, la imagen de los trozos no se ve, siguen sonando y la fila desactivada', hid.attr === '1' && hid.hidden && hid.sounds && (await S('return store.project.value.mainHidden')) && vHidden.off && vHidden.hide === 'true', JSON.stringify({ hid, vHidden }))
+    await shot('tracks-05d-fila-video-oculta.png')
+    await app.key('z', { ctrl: true })
+    check('Y se deshace en un paso', !(await S('return store.project.value.mainHidden')))
     await app.click(`[data-testid=track-header][data-track-id="${musicTrack}"] [data-testid=track-remove]`)
     await waitScreen('confirm-dialog')
     check('Quitar una pista con cosas pregunta antes', (await app.text('[data-testid=confirm-dialog]')).includes('¿Quitar la pista'))
@@ -656,17 +858,17 @@ try {
     const musicTrack = (await items()).find((i) => i.id === musicId).track
     const sel = `[data-testid=track-header][data-track-id="${musicTrack}"] [data-testid=track-solo]`
     await app.click(sel)
-    const state = () => S('const p = store.project.value; return { main: p.mainMuted, sounds: p.tracks.filter((t) => t.kind === "sound").map((t) => [t.id, t.muted]) }')
+    const state = () => S('const p = store.project.value; return { main: p.mainMuted, sounds: p.tracks.filter((t) => t.kind === "sound").map((t) => [t.id, t.muted]), effects: p.tracks.filter((t) => t.kind === "effect").map((t) => t.muted) }')
     const solo = await state()
-    check('«Escuchar solo esta»: suena solo esa pista (la fila «Vídeo» y las demás, silenciadas)', solo.main && solo.sounds.every(([id, m]) => (id === musicTrack ? !m : m)), JSON.stringify(solo))
-    check('El botón se ve encendido y las demás filas, atenuadas', (await app.evaluate(`return document.querySelector(args.sel).getAttribute('aria-pressed') === 'true' && document.querySelector('[data-testid=video-row]').classList.contains('off')`, { sel })) === true)
+    check('«Escuchar solo esta»: suena solo esa pista (la fila «Vídeo», las demás de sonido y las de efectos, silenciadas)', solo.main && solo.sounds.every(([id, m]) => (id === musicTrack ? !m : m)) && solo.effects.every((m) => m), JSON.stringify(solo))
+    check('El botón se ve encendido y las demás filas, algo atenuadas', (await app.evaluate(`return document.querySelector(args.sel).getAttribute('aria-pressed') === 'true' && document.querySelector('[data-testid=video-row]').classList.contains('muted')`, { sel })) === true)
     await shot('tracks-05b-solo-una-pista.png')
     await app.click(sel)
     const all = await state()
-    check('Otra vez: vuelve a sonar todo', !all.main && all.sounds.every(([, m]) => !m), JSON.stringify(all))
+    check('Otra vez: vuelve a sonar todo', !all.main && all.sounds.every(([, m]) => !m) && all.effects.every((m) => !m), JSON.stringify(all))
     await app.click('[data-testid=main-solo]')
     const main = await state()
-    check('«Escuchar solo esta» en la fila «Vídeo»: calla las pistas de sonido', !main.main && main.sounds.every(([, m]) => m), JSON.stringify(main))
+    check('«Escuchar solo esta» en la fila «Vídeo»: calla las pistas de sonido y las de efectos', !main.main && main.sounds.every(([, m]) => m) && main.effects.every((m) => m), JSON.stringify(main))
     await app.key('z', { ctrl: true })
   }
 
@@ -779,7 +981,7 @@ try {
   // --- «Tamaño y sitio» de un efecto (logo PNG del ordenador)
   {
     await seekTo(2000)
-    await app.click('[data-testid=add-sounds-effects]')
+    await waitScreen('library-panel')
     await app.click('[data-testid=library-tab-computer]')
     await queuePick([logo])
     await app.click('[data-testid=library-pick-files]')
@@ -795,10 +997,41 @@ try {
     await app.drag({ x: b.x, y: b.y }, { x: b.x + 120, y: b.y + 60 }, 10)
     const box1 = (await items()).find((i) => i.id === logoItem.id).item.look.box
     check('Arrastrar el recuadro lo mueve', box1.x > box0.x + 0.05 && box1.y > box0.y + 0.05, `${JSON.stringify(box0)} → ${JSON.stringify(box1)}`)
+    const logoPx = () =>
+      app.evaluate(`const f = document.querySelector('[data-testid=track-layers]').getBoundingClientRect();
+        const r = document.querySelector('[data-testid=track-effect][data-item-id="${logoItem.id}"]').getBoundingClientRect();
+        return { l: r.left, t: r.top, r: r.right, b: r.bottom, cx: r.left + r.width / 2, cy: r.top + r.height / 2, fl: f.left, ft: f.top, fw: f.width, fh: f.height }`)
+    const guidesNow = () => app.evaluate('return [...document.querySelectorAll("[data-testid=box-guide]")].map((g) => g.dataset.axis + ":" + Math.round(Number(g.dataset.at)))')
+    const logoBox = async () => (await items()).find((i) => i.id === logoItem.id).item.look.box
     const h = await app.center('[data-testid=box-handle-br]')
+    const p1 = await logoPx()
     await app.drag({ x: h.x, y: h.y }, { x: h.x - 60, y: h.y - 30 }, 10)
-    const box2 = (await items()).find((i) => i.id === logoItem.id).item.look.box
+    const box2 = await logoBox()
+    const p2 = await logoPx()
     check('Tirar de una esquina lo hace más pequeño', box2.scale < box1.scale, `${box1.scale} → ${box2.scale}`)
+    check('…y la esquina contraria (arriba a la izquierda) no se mueve (±1 px)', Math.abs(p2.l - p1.l) <= 1 && Math.abs(p2.t - p1.t) <= 1, `${p1.l.toFixed(1)},${p1.t.toFixed(1)} → ${p2.l.toFixed(1)},${p2.t.toFixed(1)}`)
+    // Imanes: pequeño y fuera del centro, se arrastra hasta 4 px del centro del marco y se pega.
+    await S('tracks.setBoxHere(args.id, { x: 0.3, y: 0.35, scale: 0.3 }); return true', { id: logoItem.id })
+    await sleep(150)
+    {
+      const o = await logoPx()
+      const release = await app.drag({ x: o.cx, y: o.cy }, { x: o.fl + o.fw / 2 - 4, y: o.ft + o.fh / 2 + 3 }, 10, { hold: true })
+      await sleep(60)
+      const g = await guidesNow()
+      await release()
+      const k = await logoBox()
+      check('Cerca del centro del marco se pega: exactamente centrado, con las guías', k.x === 0.5 && k.y === 0.5 && g.some((s) => s.startsWith('x:')) && g.some((s) => s.startsWith('y:')), `${JSON.stringify(k)} · guías ${g.join(' ')}`)
+    }
+    {
+      const o = await logoPx()
+      const release = await app.drag({ x: o.cx, y: o.cy }, { x: o.cx - 4, y: o.cy + 3 }, 6, { alt: true, hold: true })
+      await sleep(60)
+      const g = await guidesNow()
+      await release()
+      const k = await logoBox()
+      const px = (k.x - 0.5) * o.fw
+      check('Con Alt mantenida no se pega (4 px del centro) ni hay guías', Math.abs(px + 4) <= 1.5 && k.y !== 0.5 && g.length === 0, `${JSON.stringify(k)} · ${px.toFixed(2)} px · guías ${g.join(' ')}`)
+    }
     await shot('tracks-06-tamano-y-sitio.png')
     await visibleKeyHintsAreShortcuts('«Tamaño y sitio»')
     await app.click('[data-testid=box-fullscreen]')
@@ -870,7 +1103,7 @@ try {
   // --- WebM VP9 con transparencia (corazones) en WebView2, en mezcla normal
   {
     await seekTo(4000)
-    await app.click('[data-testid=add-sounds-effects]')
+    await waitScreen('library-panel')
     await app.click('[data-testid=library-tab-effects]')
     await selectCategory('amor')
     await app.click('[data-testid=library-put-corazones]')
@@ -892,7 +1125,7 @@ try {
     await selectItem(musicId)
     await shot('tracks-11-pistas-1100.png')
     await layoutIsClean('pistas a 1100×700')
-    await app.click('[data-testid=add-sounds-effects]')
+    await waitScreen('library-panel')
     await app.click('[data-testid=library-tab-sounds]')
     await shot('tracks-12-biblioteca-sonidos-1100.png')
     await layoutIsClean('biblioteca a 1100×700')
@@ -914,9 +1147,9 @@ try {
     await layoutIsClean('«De mi ordenador» a 1100×700')
     await closeLibraryWithEsc()
     const fxTrack = (await items()).find((i) => i.id === fxId).track
-    await app.click(`[data-testid=track-header][data-track-id="${fxTrack}"] [data-testid=track-toggle]`)
+    await app.click(`[data-testid=track-header][data-track-id="${fxTrack}"] [data-testid=track-hide]`)
     await shot('tracks-14-pista-oculta-1100.png')
-    await app.click(`[data-testid=track-header][data-track-id="${fxTrack}"] [data-testid=track-toggle]`)
+    await app.click(`[data-testid=track-header][data-track-id="${fxTrack}"] [data-testid=track-hide]`)
     const logoId = (await items()).find((i) => i.item.still).id
     await selectItem(logoId)
     await seekTo((await items()).find((i) => i.id === logoId).start + 500)
@@ -964,7 +1197,7 @@ try {
       store.commit(d.setMainMuted(p, true)); return true`, { h: media.horizontal })
     await sleep(600)
     await seekTo(2000)
-    await app.click('[data-testid=add-sounds-effects]')
+    await waitScreen('library-panel')
     await waitScreen('library-panel')
     await app.click('[data-testid=library-tab-sounds]')
     await setSearch('recepcion')
@@ -1004,7 +1237,7 @@ try {
       store.commit(p); return true`, { h: media.horizontal })
     await sleep(600)
     await seekTo(1000)
-    await app.click('[data-testid=add-sounds-effects]')
+    await waitScreen('library-panel')
     await waitScreen('library-panel')
     await app.click('[data-testid=library-tab-effects]')
     await selectCategory('pegatinas')

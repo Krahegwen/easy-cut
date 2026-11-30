@@ -5,7 +5,7 @@
 // (library-v1) y la app los descarga cuando hacen falta (src-tauri/src/library.rs), comprobando su SHA-256.
 
 import type { Project, TrackKind } from './project'
-import { allItems, type ItemDefaults } from './tracks'
+import { allItems, trackInVideo, type ItemDefaults } from './tracks'
 
 /** Licencias admitidas: solo material que se puede redistribuir. `own` = hecho por el proyecto (se publica CC0). */
 export const LIBRARY_LICENSES = ['own', 'CC0-1.0', 'CC-BY-3.0', 'CC-BY-4.0'] as const
@@ -359,10 +359,13 @@ function creditsOf(catalog: LibraryCatalog, assetIds: Iterable<string>): Credit[
   return out.sort((x, y) => x.name.localeCompare(y.name, 'es'))
 }
 
-/** Créditos de los elementos de la biblioteca que usa este vídeo (los de las pistas silenciadas u ocultas no). */
+/**
+ * Créditos de los elementos de la biblioteca que usa este vídeo (los de las pistas ocultas y de sonido silenciadas,
+ * no; los de una de efectos silenciada, sí: se ven).
+ */
 export function projectCredits(project: Project, catalog: LibraryCatalog): Credit[] {
   const used = project.tracks
-    .filter((t) => !(t.kind === 'sound' ? t.muted : t.hidden))
+    .filter(trackInVideo)
     .flatMap((t) => t.items)
     .flatMap((i) => (i.source.type === 'library' ? [i.source.assetId] : []))
   return creditsOf(catalog, used)

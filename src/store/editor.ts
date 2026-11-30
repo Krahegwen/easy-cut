@@ -211,14 +211,7 @@ export function createEditorStore(bridge: NativeBridge, options: EditorStoreOpti
   })
   /** Sonidos y efectos de fichero cuyo original no se encuentra (o no se ha podido leer). */
   const missingItems = computed(() =>
-    project.value.tracks
-      .flatMap((t) => t.items)
-      .filter(
-        (i) =>
-          (i.source.type === 'file' && (!!missing.value[i.source.path] || !media.value[i.source.path])) ||
-          // Un collage con el vídeo de algún hueco perdido.
-          !!i.collage?.cells.some((c) => c.source && (!!missing.value[c.source.path] || !media.value[c.source.path])),
-      ),
+    project.value.tracks.flatMap((t) => t.items).filter((i) => i.source.type === 'file' && (!!missing.value[i.source.path] || !media.value[i.source.path])),
   )
   const hasMissing = computed(
     () =>
@@ -331,6 +324,23 @@ export function createEditorStore(bridge: NativeBridge, options: EditorStoreOpti
       if (next !== p) history.value = replaceState(history.value, next)
     }
   }
+  /**
+   * Trae ficheros a «De mi ordenador» sin ponerlos en el vídeo (soltarlos sobre la biblioteca). Como el resto de la
+   * lista, no se deshace. Devuelve cuántos son nuevos en la lista.
+   */
+  function addToPool(infos: readonly MediaInfo[]): number {
+    let p = history.value.present
+    let added = 0
+    for (const info of infos) {
+      media.value = { ...media.value, [info.path]: info }
+      setMissing(info.path, false)
+      if (!p.media.some((m) => m.path === info.path)) added++
+      p = upsertMediaEntry(p, info)
+    }
+    if (p !== history.value.present) history.value = replaceState(history.value, p)
+    return added
+  }
+
   function setMissing(path: string, value: boolean) {
     if (!!missing.value[path] === value) return
     const next = { ...missing.value }
@@ -345,7 +355,7 @@ export function createEditorStore(bridge: NativeBridge, options: EditorStoreOpti
    * Si el vídeo estaba vacío, la forma pasa a ser la de la mayoría de los que tienen imagen.
    * Un solo paso de deshacer.
    */
-  async function addClipsFromPaths(paths: readonly string[]): Promise<{ added: number; failed: PreparingItem[] }> {
+  async function addClipsFromPaths(paths: readonly string[], options: { at?: number } = {}): Promise<{ added: number; failed: PreparingItem[] }> {
     const items: PreparingItem[] = paths.map((path) => ({ path, name: baseName(path), status: 'pending' }))
     preparing.value = items
     isPreparing.value = true
@@ -379,10 +389,12 @@ export function createEditorStore(bridge: NativeBridge, options: EditorStoreOpti
       const wasEmpty = p.clips.length === 0
       if (wasEmpty) p = { ...p, aspect: dominantAspect(ok) }
       const firstNewId: string[] = []
+      // Al final o, con `at`, en esa junta (soltar algo de la biblioteca en la fila «Vídeo»).
+      let at = options.at ?? p.clips.length
       for (const info of ok) {
         const clip = createClip(info)
         firstNewId.push(clip.id)
-        p = addClip(p, clip)
+        p = addClip(p, clip, at++)
       }
       commit(p)
       if (wasEmpty || !selectedClipId.value) selectedClipId.value = firstNewId[0] ?? null
@@ -1022,28 +1034,29 @@ export function createEditorStore(bridge: NativeBridge, options: EditorStoreOpti
   }
 
   /**
-   * Copias pequeñas (540p) de los vídeos de los huecos de un collage: aparte de `proxies`, para que el trozo que
-   * use el mismo fichero se siga viendo con el original. Si no se puede hacer, se usa el original (sin avisar: se
+   * Copias pequeñas (540p) de los vídeos de las pistas de efectos que lo necesitan (needsEffectProxy, o que el
+   * <video> no decodifica): aparte de `proxies`, para que el trozo que use el mismo fichero se siga viendo con el
+   * original. Si no se puede hacer, se usa el original (sin avisar: se
    * guarda bien igualmente y en la vista previa solo cuesta más).
    */
-  const cellProxies = shallowRef<Record<string, string>>({})
-  const cellProxyStatus = shallowRef<Record<string, ProxyStatus>>({})
-  async function ensureCellProxy(path: string) {
-    if (cellProxyStatus.value[path]) return
-    cellProxyStatus.value = { ...cellProxyStatus.value, [path]: 'working' }
+  const effectProxies = shallowRef<Record<string, string>>({})
+  const effectProxyStatus = shallowRef<Record<string, ProxyStatus>>({})
+  async function ensureEffectProxy(path: string) {
+    if (effectProxyStatus.value[path]) return
+    effectProxyStatus.value = { ...effectProxyStatus.value, [path]: 'working' }
     try {
       const proxy = proxies.value[path] ?? (await bridge.makePreviewProxy(path).result)
-      cellProxies.value = { ...cellProxies.value, [path]: proxy }
-      cellProxyStatus.value = { ...cellProxyStatus.value, [path]: 'ready' }
+      effectProxies.value = { ...effectProxies.value, [path]: proxy }
+      effectProxyStatus.value = { ...effectProxyStatus.value, [path]: 'ready' }
     } catch (e) {
-      cellProxyStatus.value = { ...cellProxyStatus.value, [path]: 'error' }
-      console.warn('[easy-cut] no se ha podido preparar la copia pequeña de un hueco del collage', path, e)
+      effectProxyStatus.value = { ...effectProxyStatus.value, [path]: 'error' }
+      console.warn('[easy-cut] no se ha podido preparar la copia pequeña de un vídeo de efectos', path, e)
     }
   }
 
-  /** De dónde sale el vídeo de un hueco en la vista previa (su copia pequeña si la hay). */
-  function cellSrc(path: string): string {
-    return bridge.mediaUrl(cellProxies.value[path] ?? proxies.value[path] ?? path)
+  /** De dónde sale un vídeo de una pista de efectos en la vista previa (su copia pequeña si la hay). */
+  function effectSrc(path: string): string {
+    return bridge.mediaUrl(effectProxies.value[path] ?? proxies.value[path] ?? path)
   }
 
   const thumbCache = new Map<string, Promise<Thumbnail | null>>()
@@ -1264,7 +1277,7 @@ export function createEditorStore(bridge: NativeBridge, options: EditorStoreOpti
     missing,
     proxies,
     proxyStatus,
-    cellProxyStatus,
+    effectProxyStatus,
     selectedClipId,
     selectedClip,
     selectedIndex,
@@ -1291,6 +1304,7 @@ export function createEditorStore(bridge: NativeBridge, options: EditorStoreOpti
     missingItems,
     coverMissing,
     setMedia,
+    addToPool,
     setMissing,
     visibleClip,
     bridge,
@@ -1332,8 +1346,8 @@ export function createEditorStore(bridge: NativeBridge, options: EditorStoreOpti
     revertClipChanges,
     ensureProxy,
     mediaSrc,
-    ensureCellProxy,
-    cellSrc,
+    ensureEffectProxy,
+    effectSrc,
     thumbnail,
     thumbnails,
     waveform,

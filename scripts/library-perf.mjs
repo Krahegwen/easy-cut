@@ -1,5 +1,6 @@
 // Medida: lo que cuesta la pestaña «Efectos» de la biblioteca (las vistas previas de 480×270 de las tarjetas)
-// mientras el vídeo se reproduce en la vista previa. En la app Tauri real por CDP, con la biblioteca cerrada,
+// mientras el vídeo se reproduce en la vista previa. En la app Tauri real por CDP, con la pestaña «Sonidos» (la
+// biblioteca ya no se cierra: está siempre a la derecha),
 // con la pestaña «Efectos» abierta («Todo») y con el ratón encima de la primera tarjeta, sin y con Emulation.setCPUThrottlingRate (×4 por defecto, para
 // parecerse a un PC modesto; ojo: solo frena el hilo principal del renderer, no la GPU ni la decodificación).
 //
@@ -127,9 +128,9 @@ function sampleGpu(pids, n) {
   })
 }
 
-/** Casos: biblioteca cerrada, pestaña «Efectos» abierta y lo mismo con el ratón sobre la primera tarjeta. */
-const STATES = ['cerrada', 'efectos', 'raton', 'todas']
-const STATE_NAMES = { cerrada: 'cerrada', efectos: 'Efectos abierta', raton: 'Efectos, ratón encima de una', todas: 'Efectos, todas moviéndose' }
+/** Casos: pestaña «Sonidos» (sin vistas previas), pestaña «Efectos» y lo mismo con el ratón sobre la primera tarjeta. */
+const STATES = ['sonidos', 'efectos', 'raton', 'todas']
+const STATE_NAMES = { sonidos: 'Sonidos (sin efectos a la vista)', efectos: 'Efectos abierta', raton: 'Efectos, ratón encima de una', todas: 'Efectos, todas moviéndose' }
 
 const median = (xs) => {
   const s = xs.filter((x) => x !== null && Number.isFinite(x)).sort((a, b) => a - b)
@@ -149,12 +150,10 @@ async function waitScreen(testid, timeoutMs = 30_000) {
 }
 
 async function setState(state) {
-  const open = await app.evaluate('return !!document.querySelector("[data-testid=library-panel]")')
-  if (state === 'cerrada') {
-    if (open) await S('tracks.closeLibrary(); return true')
+  await waitScreen('library-panel')
+  if (state === 'sonidos') {
+    await app.click('[data-testid=library-tab-sounds]')
   } else {
-    if (!open) await app.click('[data-testid=add-sounds-effects]')
-    await waitScreen('library-panel')
     await app.click('[data-testid=library-tab-effects]')
     await app.waitFor('return [...document.querySelectorAll("[data-testid=library-asset] .preview video, [data-testid=library-asset] .preview img")].length >= 4', { timeoutMs: 30_000, what: 'vistas previas' })
   }

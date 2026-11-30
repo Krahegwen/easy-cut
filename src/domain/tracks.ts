@@ -5,7 +5,8 @@
 // ItemAnchor en project.ts). Aquí: resolver los tiempos, colocar sin solapes, mover, recortar, partir,
 // duplicar, imanes y lo que hace falta para la vista previa. Todo puro e inmutable, en milisegundos.
 
-import { collageName, collageNaturalMs, COLLAGE_DEFAULT_MS } from './collage'
+import { cellPieces, layoutById } from './collage'
+import { displayName } from './file-name'
 import { copyLook, shiftKeyframes, splitKeyframes } from './keyframes'
 import { effectiveFadeLengths, fadeGainAt, isEasing, type Easing } from './motion'
 import {
@@ -14,11 +15,11 @@ import {
   clipOutputMs,
   clipTimeline,
   type ClipTimeline,
-  type Collage,
   MAX_ITEM_VOLUME,
   normalizeLook,
   type EffectLook,
   type ItemSource,
+  type MediaInfo,
   type Project,
   type Track,
   type TrackItem,
@@ -55,9 +56,9 @@ export function itemLoopMs(item: TrackItem): number {
   return Math.max(1, item.outMs - item.inMs)
 }
 
-/** ¿Su duración en pantalla se elige aparte (repite, es una imagen fija o es un collage)? */
+/** ¿Su duración en pantalla se elige aparte (repite o es una imagen fija)? */
 export function itemHasFreeLength(item: TrackItem): boolean {
-  return item.repeat || item.still || item.source.type === 'collage'
+  return item.repeat || item.still
 }
 
 /** Cuánto dura en pantalla si empieza en `startMs` (null en durationMs = hasta el final del vídeo). */
@@ -109,9 +110,22 @@ export function resolveTracks(project: Project, timing: ProjectTiming = projectT
   return project.tracks.flatMap((t) => resolveTrack(project, t.id, timing))
 }
 
-/** Lo que se ve o se oye de verdad: sin pistas silenciadas u ocultas y sin lo que cae fuera del vídeo. */
+/**
+ * ¿La pista cuenta en el vídeo? Una oculta, nunca (tampoco una de sonido: ni suena); una de sonido silenciada,
+ * tampoco. Una de efectos silenciada sí (se ve, sin el sonido de sus vídeos: ver trackSilenced).
+ */
+export function trackInVideo(track: Pick<Track, 'kind' | 'muted' | 'hidden'>): boolean {
+  return !track.hidden && !(track.kind === 'sound' && track.muted)
+}
+
+/** ¿Lo de esta pista no suena? (silenciada u oculta). */
+export function trackSilenced(track: Pick<Track, 'muted' | 'hidden'>): boolean {
+  return track.muted || track.hidden
+}
+
+/** Lo que se ve o se oye de verdad: sin pistas ocultas ni de sonido silenciadas y sin lo que cae fuera del vídeo. */
 export function audibleOrVisible(resolved: readonly ResolvedItem[]): ResolvedItem[] {
-  return resolved.filter((r) => r.shownEndMs - r.startMs > 0 && !(r.track.kind === 'sound' ? r.track.muted : r.track.hidden))
+  return resolved.filter((r) => r.shownEndMs - r.startMs > 0 && trackInVideo(r.track))
 }
 
 /** Instante del original que suena o se ve a los `localMs` ms del principio del elemento. */
@@ -187,12 +201,14 @@ function updateTrack(project: Project, trackId: string, fn: (t: Track) => Track)
   return { ...project, tracks }
 }
 
+/** «Silenciar»: una de sonido no suena; una de efectos se sigue viendo, pero sus vídeos no suenan. */
 export function setTrackMuted(project: Project, trackId: string, muted: boolean): Project {
-  return updateTrack(project, trackId, (t) => (t.kind !== 'sound' || t.muted === muted ? t : { ...t, muted }))
+  return updateTrack(project, trackId, (t) => (t.muted === muted ? t : { ...t, muted }))
 }
 
+/** «Ocultar»: la pista queda fuera del vídeo (ni se ve ni suena; también una de sonido). */
 export function setTrackHidden(project: Project, trackId: string, hidden: boolean): Project {
-  return updateTrack(project, trackId, (t) => (t.kind !== 'effect' || t.hidden === hidden ? t : { ...t, hidden }))
+  return updateTrack(project, trackId, (t) => (t.hidden === hidden ? t : { ...t, hidden }))
 }
 
 /** Nombre nuevo (sin espacios a los lados, hasta 40 letras; vacío no vale). */
@@ -207,6 +223,11 @@ export function setMainMuted(project: Project, mainMuted: boolean): Project {
   return project.mainMuted === mainMuted ? project : { ...project, mainMuted }
 }
 
+/** Oculta (o no) la imagen de todos los trozos de la fila principal: se ve negro, siguen sonando. */
+export function setMainHidden(project: Project, mainHidden: boolean): Project {
+  return project.mainHidden === mainHidden ? project : { ...project, mainHidden }
+}
+
 /** Lo que suena por su cuenta: la fila «Vídeo» (`'main'`) o una pista de sonido (su id). */
 export type SoundRow = 'main' | string
 
@@ -214,22 +235,24 @@ function soundRowMuted(project: Project, row: SoundRow): boolean {
   return row === 'main' ? project.mainMuted : project.tracks.find((t) => t.id === row)?.muted ?? true
 }
 
-/** ¿Solo se oye esta fila? (ella suena y las demás de sonido, que las hay, están silenciadas). */
+/**
+ * ¿Solo se oye esta fila? (ella suena y las demás que pueden sonar —la fila «Vídeo», las de sonido y las de
+ * efectos—, que las hay, están silenciadas).
+ */
 export function isSoloSound(project: Project, row: SoundRow): boolean {
-  const others: SoundRow[] = ['main', ...tracksOfKind(project, 'sound').map((t) => t.id)].filter((r) => r !== row)
+  const others: SoundRow[] = ['main', ...project.tracks.map((t) => t.id)].filter((r) => r !== row)
   return others.length > 0 && !soundRowMuted(project, row) && others.every((r) => soundRowMuted(project, r))
 }
 
 /**
- * «Escuchar solo esta»: la fila suena y las demás de sonido (la fila «Vídeo» incluida) se silencian, en un
- * solo cambio. Si ya era la única que sonaba, vuelven a sonar todas.
+ * «Escuchar solo esta»: la fila suena y las demás (la fila «Vídeo», las de sonido y las de efectos, cuyos vídeos
+ * también suenan) se silencian, en un solo cambio. Si ya era la única que sonaba, vuelven a sonar todas.
  */
 export function toggleSoloSound(project: Project, row: SoundRow): Project {
   if (row !== 'main' && !project.tracks.some((t) => t.id === row && t.kind === 'sound')) return project
   const all = !isSoloSound(project, row)
   const mainMuted = all ? row !== 'main' : false
   const tracks = project.tracks.map((t) => {
-    if (t.kind !== 'sound') return t
     const muted = all ? t.id !== row : false
     return t.muted === muted ? t : { ...t, muted }
   })
@@ -300,62 +323,7 @@ export function createItem(input: NewItem): TrackItem {
     fadeInEasing: isEasing(d.fadeInEasing) ? d.fadeInEasing : 'linear',
     fadeOutEasing: isEasing(d.fadeOutEasing) ? d.fadeOutEasing : 'linear',
     look,
-    collage: null,
   }
-}
-
-/**
- * Un collage nuevo (aún sin sitio), vacío o con los huecos ya puestos: siempre «Normal», a pantalla completa y sin
- * sonido propio (suena, como mucho, el hueco que se elija). Dura lo que el vídeo más largo de sus huecos (sin pasar
- * de `maxMs`) o, sin vídeos, COLLAGE_DEFAULT_MS.
- */
-export function createCollageItem(id: string, collage: Collage, maxMs = Number.POSITIVE_INFINITY): TrackItem {
-  return {
-    id,
-    source: { type: 'collage' },
-    name: collageName(collage),
-    sourceDurationMs: 0,
-    still: false,
-    hasAudio: false,
-    anchor: { clipId: null, offsetMs: 0 },
-    inMs: 0,
-    outMs: 0,
-    phaseMs: 0,
-    repeat: false,
-    durationMs: collageDurationFor(collage, maxMs),
-    volume: 0,
-    fadeInMs: 0,
-    fadeOutMs: 0,
-    fadeInEasing: 'linear',
-    fadeOutEasing: 'linear',
-    look: normalizeLook({ mix: 'normal', opacity: 1, fit: 'cover', box: { x: 0.5, y: 0.5, scale: 1 } }),
-    collage,
-  }
-}
-
-/** Lo que dura de serie un collage: lo del vídeo más largo (sin pasar de `maxMs`) o, sin vídeos, COLLAGE_DEFAULT_MS. */
-export function collageDurationFor(collage: Collage, maxMs = Number.POSITIVE_INFINITY): number {
-  const natural = collageNaturalMs(collage) ?? COLLAGE_DEFAULT_MS
-  return Math.max(MIN_ITEM_MS, Math.round(Math.min(natural, Math.max(MIN_ITEM_MS, maxMs))))
-}
-
-/**
- * Cambia los huecos de un collage (con una función de collage.ts). Mientras el collage dure lo de serie (lo de su
- * vídeo más largo, o lo de un collage vacío), sigue a sus vídeos: al poner uno más largo, se alarga (sin pasar del
- * final del vídeo ni pisar al siguiente); si se ha recortado a mano, se queda como está.
- */
-export function updateCollage(project: Project, itemId: string, fn: (c: Collage) => Collage, timing = projectTiming(project)): Project {
-  const n = neighbours(project, itemId, timing)
-  if (!n || !n.self.item.collage) return project
-  const item = n.self.item
-  const collage = fn(item.collage!)
-  if (collage === item.collage) return project
-  let durationMs = item.durationMs
-  const s = n.self.startMs
-  const room = Math.min(n.nextStart, timing.totalMs) - s
-  const before = collageDurationFor(item.collage!, room)
-  if (durationMs !== null && item.phaseMs === 0 && Math.abs(durationMs - before) <= 1) durationMs = collageDurationFor(collage, room)
-  return updateItem(project, itemId, (i) => ({ ...i, collage, durationMs, name: collageName(collage) }))
 }
 
 function clampVolume(v: number): number {
@@ -486,6 +454,70 @@ export function insertItem(
   return { ok: false, reason: 'no-room' }
 }
 
+/**
+ * Pone cada elemento en una pista de efectos nueva, todos empezando en `startMs` (los vídeos de un collage). La
+ * primera de la lista queda encima. Un solo cambio del proyecto.
+ */
+export function insertInNewEffectTracks(
+  project: Project,
+  pieces: readonly { item: TrackItem; trackId: string; trackName: string }[],
+  startMs: number,
+  timing: ProjectTiming = projectTiming(project),
+): { ok: true; project: Project; startMs: number } | { ok: false; reason: 'empty-video' } {
+  if (timing.totalMs <= 0) return { ok: false, reason: 'empty-video' }
+  const start = Math.min(Math.max(0, Math.round(startMs)), Math.max(0, timing.totalMs - MIN_ITEM_MS))
+  let p = project
+  // Al revés: cada pista nueva de efectos va encima de las que hay.
+  for (const piece of [...pieces].reverse()) {
+    p = putItem(addTrack(p, createTrack('effect', piece.trackId, piece.trackName)), piece.trackId, piece.item, start, timing)
+  }
+  return { ok: true, project: p, startMs: start }
+}
+
+/**
+ * Los elementos de un collage hecho con la guía: cada fichero (`files[hueco]`, ya en el orden de los huecos de la
+ * plantilla) como un efecto «Normal» que llena su hueco (`cover`), con su sitio, su tamaño y su forma (con la
+ * rendija fina entre huecos), cada uno para una pista nueva. Los vídeos suenan (volumen 100 %); cada uno dura lo
+ * suyo y una foto, lo de serie. null si la plantilla no es de ese número de ficheros.
+ */
+export function collagePieces(
+  project: Project,
+  layoutId: string,
+  files: readonly Pick<MediaInfo, 'path' | 'durationMs' | 'isStill' | 'hasAudio'>[],
+  frame: { width: number; height: number },
+  newId: (prefix: 'item' | 'track') => string,
+): { item: TrackItem; trackId: string; trackName: string }[] | null {
+  const layout = layoutById(layoutId)
+  if (!layout || layout.count !== files.length) return null
+  const names = new Set(project.tracks.map((t) => t.name))
+  return cellPieces(layout, frame.width, frame.height).map((cell, k) => {
+    const info = files[k]!
+    const item = createItem({
+      id: newId('item'),
+      kind: 'effect',
+      source: { type: 'file', path: info.path },
+      name: displayName(info.path),
+      sourceDurationMs: info.durationMs,
+      still: info.isStill === true,
+      hasAudio: info.hasAudio,
+      defaults: { volume: info.hasAudio ? 1 : 0, look: { mix: 'normal', fit: 'cover', box: cell.box, shape: { ...cell.shape, panX: 0, panY: 0 } } },
+    })
+    let trackName = `Collage, vídeo ${k + 1}`
+    for (let n = 2; names.has(trackName); n++) trackName = `Collage, vídeo ${k + 1} (${n})`
+    names.add(trackName)
+    return { item, trackId: newId('track'), trackName }
+  })
+}
+
+/**
+ * ¿Conviene ver este vídeo de una pista de efectos con su copia pequeña (540p) en la vista previa? Varios vídeos
+ * grandes a la vez (un collage) cuestan: más de 1080p, HEVC o más de 30 fps.
+ */
+export function needsEffectProxy(media: Pick<MediaInfo, 'width' | 'height' | 'videoCodec' | 'fps' | 'isStill' | 'hasVideo'>): boolean {
+  if (media.isStill || !media.hasVideo) return false
+  return media.width * media.height > 1920 * 1080 || media.videoCodec === 'hevc' || media.fps > 31
+}
+
 // ---------------------------------------------------------------------------
 // Mover, recortar, partir, duplicar
 
@@ -553,17 +585,13 @@ export function trimItemStart(project: Project, itemId: string, newStartMs: numb
   if (!n || n.self.item.source.type === 'clip') return project
   const { item, startMs: s, endMs: e } = n.self
   let start = Math.round(Math.min(Math.max(newStartMs, n.prevEnd, 0), e - MIN_ITEM_MS))
-  const collage = item.source.type === 'collage'
-  // Un collage no se alarga por delante de su principio (sus vídeos empiezan ahí).
-  if (collage) start = Math.max(start, s - item.phaseMs)
   let next: TrackItem
   if (itemHasFreeLength(item)) {
     const delta = start - s
     next = {
       ...item,
       durationMs: item.durationMs === null ? null : e - start,
-      // Un collage va por donde iba, sin vueltas.
-      phaseMs: item.repeat ? mod(item.phaseMs + delta, itemLoopMs(item)) : collage ? item.phaseMs + delta : 0,
+      phaseMs: item.repeat ? mod(item.phaseMs + delta, itemLoopMs(item)) : 0,
     }
   } else {
     const inMs = Math.min(Math.max(0, item.inMs + (start - s)), item.outMs - MIN_ITEM_MS)
@@ -614,14 +642,7 @@ export function splitItem(project: Project, itemId: string, atMs: number, newId:
     : { ...item, outMs: item.inMs + elapsed, fadeOutMs: 0 }
   const restLength = item.durationMs === null ? null : r.endMs - at
   let second: TrackItem = itemHasFreeLength(item)
-    ? {
-        ...item,
-        id: newId,
-        durationMs: restLength,
-        // Si repite, por dónde va la vuelta; un collage, por dónde va (sin vueltas).
-        phaseMs: item.repeat ? mod(item.phaseMs + elapsed, itemLoopMs(item)) : item.source.type === 'collage' ? item.phaseMs + elapsed : 0,
-        fadeInMs: 0,
-      }
+    ? { ...item, id: newId, durationMs: restLength, phaseMs: item.repeat ? mod(item.phaseMs + elapsed, itemLoopMs(item)) : 0, fadeInMs: 0 }
     : { ...item, id: newId, inMs: item.inMs + elapsed, fadeInMs: 0 }
   // Las marcas de sitio y tamaño: cada mitad se queda con las suyas (ver splitKeyframes).
   const marks = item.look ? splitKeyframes(item.look.keyframes, elapsed) : null
@@ -699,7 +720,7 @@ export function setItemRepeat(project: Project, itemId: string, repeat: boolean,
   const n = neighbours(project, itemId, timing)
   if (!n) return project
   const { item, startMs: s } = n.self
-  if (item.still || item.repeat === repeat || item.source.type === 'clip' || item.source.type === 'collage') return project
+  if (item.still || item.repeat === repeat || item.source.type === 'clip') return project
   let next: TrackItem
   if (repeat) {
     // Un efecto repite su fichero entero (así no hay que guardar la vuelta en memoria al guardar el vídeo).
@@ -767,6 +788,19 @@ export function snapMove(points: readonly number[], startMs: number, lengthMs: n
   return dStart <= dEnd ? byStart : { timeMs: byEnd.timeMs - lengthMs, guideMs: byEnd.guideMs }
 }
 
+/**
+ * La junta entre trozos más cercana a `atMs` (0 = antes del primero, n = detrás del último): dónde se mete un trozo
+ * que se suelta en la fila «Vídeo». Con solape, la junta está donde empieza el que entra.
+ */
+export function nearestJoinIndex(timing: Pick<ProjectTiming, 'starts' | 'totalMs'>, atMs: number): number {
+  const bounds = [...timing.starts, timing.totalMs]
+  let best = 0
+  bounds.forEach((b, k) => {
+    if (Math.abs(b - atMs) < Math.abs(bounds[best]! - atMs)) best = k
+  })
+  return best
+}
+
 // ---------------------------------------------------------------------------
 // Tamaño y sitio con marcas (ver keyframes.ts)
 
@@ -795,11 +829,7 @@ export function itemLocalMs(project: Project, itemId: string, atMs: number, timi
 
 /** Rutas de fichero (no de la biblioteca) que usan las pistas. */
 export function trackFilePaths(project: Project): string[] {
-  return [
-    ...new Set(
-      allItems(project).flatMap((i) => (i.source.type === 'file' ? [i.source.path] : i.collage ? i.collage.cells.flatMap((c) => (c.source ? [c.source.path] : [])) : [])),
-    ),
-  ]
+  return [...new Set(allItems(project).flatMap((i) => (i.source.type === 'file' ? [i.source.path] : [])))]
 }
 
 /** Ids de la biblioteca que usan las pistas. */

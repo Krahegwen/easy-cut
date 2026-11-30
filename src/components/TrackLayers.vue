@@ -5,37 +5,35 @@
 // efectos son <video>/<img> colocados sobre el marco (mix-blend-mode: screen para «Como luz»), con su
 // transparencia y sus suaves. Silenciar u ocultar una pista se nota al momento. Con «Tamaño y sitio», el efecto
 // elegido se mueve y se cambia de tamaño arrastrando sobre la vista previa: el valor de ESE instante (con marcas,
-// el de la marca de la línea, que se crea si no la hay). Los efectos con marcas viajan de una a otra: el mismo
+// el de la marca de la línea, que se crea si no la hay). Al tirar de una esquina, la contraria se queda quieta; al
+// mover o cambiar el tamaño, se pega al marco y a lo demás que se ve, con una guía (con Alt, sin imán; box-drag.ts).
+// Los efectos con marcas viajan de una a otra: el mismo
 // cálculo que al guardar (boxAt), en cada fotograma, con `transform` (translate + scale) sobre su recuadro a tamaño
 // 1. Con «Repasar más rápido» (`rate`), todo suena y se mueve a ese factor (playbackRate), como el reloj del montaje.
-// Un collage es un recuadro como cualquier efecto con un hueco por vídeo dentro (los mismos rectángulos que al
-// guardar, cellRects y cellContentLayout); cada hueco es su propio <video>, que sigue el tiempo del collage a velocidad
-// normal y se queda en su última imagen al acabarse; suenan los huecos no silenciados. Los <video> de los efectos
-// tienen un cupo (VIDEO_BUDGET: un efecto de vídeo cuenta 1, una imagen 0 y un collage, sus huecos con vídeo).
+// Un efecto con forma propia (los vídeos de un collage) es un recuadro de esa forma con el fichero dentro con
+// `object-fit` (cover recorta, contain deja transparente alrededor) y `object-position` (su encuadre): lo mismo que
+// shapeContent al guardar. Los <video> de los efectos tienen un cupo (VIDEO_BUDGET: un vídeo cuenta 1, una imagen
+// 0); un vídeo grande (needsEffectProxy) o que no se decodifica se ve con su copia pequeña.
 
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   audibleOrVisible,
   boxAt,
-  cellContentLayout,
-  cellRects,
-  cellSounds,
-  cellTimeAt,
-  COLLAGE_BACKGROUND_HEX,
-  COLLAGE_GAP_HEX,
-  layoutById,
-  needsCellProxy,
-  type CollageCell,
+  BOX_SNAP_PX,
+  boxSnapLines,
+  dragMoveBox,
+  dragResizeBox,
+  type BoxCorner,
+  type BoxSnap,
+  type BoxSnapLines,
+  needsEffectProxy,
   COVER_DRIFT_TOLERANCE_MS,
   visibleMarks,
   effectRect,
   itemFadeAt,
   itemLengthMs,
   itemSourceTimeAt,
-  MAX_EFFECT_SCALE,
   mediaRate,
-  MIN_EFFECT_SCALE,
-  moveEffectBox,
   projectTiming,
   resolveTracks,
   type EffectBox,
@@ -45,7 +43,6 @@ import {
   type TrackItem,
 } from '../domain'
 import { library, store, tracks } from '../store'
-import CollageCells from './tracks/CollageCells.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -64,9 +61,9 @@ const props = withDefaults(
   { rate: 1 },
 )
 
-/** Sonidos montados a la vez, como mucho (los huecos que suenan de un collage también cuentan). */
+/** Sonidos montados a la vez, como mucho. */
 const SOUND_POOL = 8
-/** <video> de los efectos montados a la vez, como mucho (un collage cuenta lo que tenga de vídeos). */
+/** <video> de los efectos montados a la vez, como mucho. */
 const VIDEO_BUDGET = 6
 /** Se carga lo que empieza en los próximos segundos, para que no tarde en sonar. */
 const AHEAD_MS = 3000
@@ -79,18 +76,11 @@ function pathOf(item: TrackItem): string | null {
 
 const resolved = computed(() => {
   const timing = projectTiming(props.project)
-  return audibleOrVisible(resolveTracks(props.project, timing)).filter((r) => r.item.collage || pathOf(r.item) !== null)
+  return audibleOrVisible(resolveTracks(props.project, timing)).filter((r) => pathOf(r.item) !== null)
 })
 
-/** ¿Se puede ver este hueco? (tiene fichero, se encuentra y se ha leído). */
-function cellReady(c: CollageCell): boolean {
-  const path = c.source?.path
-  return !!path && !store.missing.value[path] && !!store.media.value[path]
-}
-
-/** Lo que cuesta en <video> un efecto: 1, una imagen 0 y un collage sus huecos con vídeo. */
+/** Lo que cuesta en <video> un efecto: 1, una imagen 0. */
 function videoCost(r: ResolvedItem): number {
-  if (r.item.collage) return r.item.collage.cells.filter((c) => cellReady(c) && !c.source!.still).length
   return r.item.still ? 0 : 1
 }
 
@@ -101,8 +91,6 @@ const sounds = computed(() => {
   const t = coarseMs.value
   return resolved.value.filter((r) => r.track.kind === 'sound' && r.startMs <= t + AHEAD_MS && r.shownEndMs > t - 250).slice(0, SOUND_POOL)
 })
-/** Cuántos de los sonidos montados quedan para los huecos de los collages. */
-const soundRoom = computed(() => SOUND_POOL - sounds.value.length)
 
 const selectedId = computed(() => tracks.selectedItemId.value)
 const editingBox = computed(() => tracks.boxEditing.value && !!selectedEffect.value)
@@ -113,10 +101,8 @@ const selectedEffect = computed<ResolvedItem | null>(() => {
   if (!id) return null
   const timing = projectTiming(props.project)
   // «El vídeo de este trozo» también se coloca aquí (lo pinta el reproductor, pero el recuadro es el mismo).
-  return resolveTracks(props.project, timing).find((r) => r.item.id === id && r.track.kind === 'effect' && (pathOf(r.item) !== null || r.item.source.type === 'clip' || !!r.item.collage)) ?? null
+  return resolveTracks(props.project, timing).find((r) => r.item.id === id && r.track.kind === 'effect' && (pathOf(r.item) !== null || r.item.source.type === 'clip')) ?? null
 })
-
-const editingCells = computed(() => tracks.cellsEditing.value && !!selectedEffect.value?.item.collage)
 
 const effects = computed(() => {
   const t = coarseMs.value
@@ -133,7 +119,7 @@ const effects = computed(() => {
     budget -= cost
   }
   const sel = selectedEffect.value
-  if ((editingBox.value || editingCells.value) && sel && sel.item.source.type !== 'clip' && !list.some((r) => r.item.id === sel.item.id)) list.push(sel)
+  if (editingBox.value && sel && sel.item.source.type !== 'clip' && !list.some((r) => r.item.id === sel.item.id)) list.push(sel)
   // De abajo arriba: la primera pista de efectos es la de encima.
   const order = props.project.tracks.filter((x) => x.kind === 'effect').map((x) => x.id)
   return list.sort((a, b) => order.indexOf(b.track.id) - order.indexOf(a.track.id))
@@ -147,8 +133,6 @@ const WAIT_DONE_MS = 8
 const WAIT_AHEAD_MAX_MS = 400
 
 const elements = new Map<string, HTMLMediaElement>()
-/** Fondo de un hueco vacío y de las bandas de un vídeo «Entero». */
-const BG = `#${COLLAGE_BACKGROUND_HEX}`
 const sync = ref<Record<string, { expected: number; actual: number | null; active: boolean }>>({})
 
 function register(id: string, el: unknown) {
@@ -156,13 +140,22 @@ function register(id: string, el: unknown) {
   else elements.delete(id)
 }
 
-function srcOf(item: TrackItem): string {
-  return store.mediaSrc(pathOf(item) ?? '')
+function srcOf(item: TrackItem, kind: 'sound' | 'effect' = 'effect'): string {
+  const p = pathOf(item) ?? ''
+  // Los vídeos de las pistas de efectos, con su copia pequeña si la tienen (aparte de la de los trozos).
+  return kind === 'effect' && !item.still ? store.effectSrc(p) : store.mediaSrc(p)
+}
+
+/** Un vídeo de efectos grande o que el <video> no sabe reproducir pide su copia pequeña. */
+function checkEffectProxy(r: ResolvedItem, el: HTMLVideoElement | null) {
+  const p = pathOf(r.item)
+  const m = p ? store.media.value[p] : null
+  if (p && ((m && needsEffectProxy(m)) || !el || el.videoWidth === 0)) void store.ensureEffectProxy(p)
 }
 
 function mediaSize(item: TrackItem): { width: number; height: number } {
-  // El vídeo de un trozo y el collage tienen la forma del marco (el vídeo de un trozo se recorta al centro).
-  if (item.source.type === 'clip' || item.collage) return { width: props.frameWidth, height: props.frameHeight }
+  // El vídeo de un trozo tiene la forma del marco (se recorta al centro).
+  if (item.source.type === 'clip') return { width: props.frameWidth, height: props.frameHeight }
   const p = pathOf(item)
   const m = p ? store.media.value[p] : null
   return { width: m?.width ?? 0, height: m?.height ?? 0 }
@@ -177,12 +170,20 @@ function rectStyle(item: TrackItem, look: EffectLook, box: EffectBox) {
   const W = props.frameWidth
   const H = props.frameHeight
   const r = effectRect({ ...look, box: { x: 0.5, y: 0.5, scale: 1 } }, m.width, m.height, W, H)
+  const shape = look.shape
   return {
     left: `${r.left}px`,
     top: `${r.top}px`,
     width: `${r.width}px`,
     height: `${r.height}px`,
     transform: `translate(${(box.x - 0.5) * W}px, ${(box.y - 0.5) * H}px) scale(${box.scale})`,
+    // Con forma propia, el fichero dentro de su recuadro como al guardar (shapeContent): el mismo encuadre.
+    ...(shape
+      ? {
+          objectFit: look.fit === 'contain' ? ('contain' as const) : ('cover' as const),
+          objectPosition: look.fit === 'contain' ? '50% 50%' : `${((1 + shape.panX) / 2) * 100}% ${((1 + shape.panY) / 2) * 100}%`,
+        }
+      : {}),
   }
 }
 
@@ -204,7 +205,7 @@ function isActive(r: ResolvedItem, t: number): boolean {
 function effectStyle(r: ResolvedItem) {
   const look = r.item.look!
   const t = props.currentMs
-  const forced = (editingBox.value || editingCells.value) && r.item.id === selectedId.value
+  const forced = editingBox.value && r.item.id === selectedId.value
   const active = isActive(r, t) || forced
   const fade = isActive(r, t) ? itemFadeAt(r.item, t - r.startMs, r.shownEndMs - r.startMs) : 1
   return {
@@ -234,7 +235,8 @@ function syncOne(r: ResolvedItem, exact: boolean) {
     el.defaultPlaybackRate = rate
     el.playbackRate = rate
   }
-  const sounding = r.track.kind === 'sound' || (r.item.volume > 0 && r.item.hasAudio)
+  // Una pista de efectos silenciada se ve, pero sus vídeos no suenan.
+  const sounding = !r.track.muted && (r.track.kind === 'sound' || (r.item.volume > 0 && r.item.hasAudio))
   // El navegador no pasa de 1: lo que esté por encima del 100 % solo se oye más fuerte al guardar.
   el.volume = sounding && active ? Math.min(1, Math.max(0, r.item.volume * itemFadeAt(r.item, local, length))) : 0
   el.muted = !sounding
@@ -274,120 +276,9 @@ function syncOne(r: ResolvedItem, exact: boolean) {
   }
 }
 
-// ------------------------------------------------------------------ collage
-
-/** Los huecos del collage en el marco (px de pantalla; el recuadro a tamaño 1 es el marco entero). */
-function collageCells(r: ResolvedItem) {
-  const c = r.item.collage!
-  const layout = layoutById(c.layoutId)
-  if (!layout) return []
-  const W = props.frameWidth
-  const H = props.frameHeight
-  return cellRects(layout, W, H, c.gap).map((rect, i) => {
-    const cell = c.cells[i]!
-    const ready = cellReady(cell)
-    const m = ready ? store.media.value[cell.source!.path]! : null
-    const content = m ? cellContentLayout(cell, m.width, m.height, rect.width, rect.height) : null
-    return {
-      i,
-      key: `${r.item.id}:${i}`,
-      cell,
-      ready,
-      still: !!cell.source?.still,
-      rectStyle: { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` },
-      contentStyle: content ? { left: `${content.left}px`, top: `${content.top}px`, width: `${content.width}px`, height: `${content.height}px` } : {},
-      src: ready ? store.cellSrc(cell.source!.path) : '',
-    }
-  })
-}
-
-function collageStyle(r: ResolvedItem) {
-  return { ...effectStyle(r), background: `#${COLLAGE_GAP_HEX[r.item.collage!.gap]}` }
-}
-
-/** Los huecos que suenan, dentro del cupo de sonidos montados (los de los collages más cercanos primero). */
-const soundingCellKeys = computed(() => {
-  const keys = new Set<string>()
-  let room = soundRoom.value
-  for (const r of effects.value) {
-    if (!r.item.collage) continue
-    r.item.collage.cells.forEach((c, i) => {
-      if (room > 0 && cellSounds(c) && cellReady(c)) {
-        keys.add(`${r.item.id}:${i}`)
-        room--
-      }
-    })
-  }
-  return keys
-})
-
-/** Lleva cada hueco de un collage a su instante (a velocidad normal; quieto en su última imagen) con su sonido. */
-function syncCollage(r: ResolvedItem, exact: boolean) {
-  const c = r.item.collage!
-  const t = props.currentMs
-  const local = t - r.startMs
-  const length = r.shownEndMs - r.startMs
-  const active = isActive(r, t)
-  const forced = editingCells.value && r.item.id === selectedId.value
-  const collageMs = r.item.phaseMs + Math.max(0, Math.min(local, length))
-  c.cells.forEach((cell, i) => {
-    const key = `${r.item.id}:${i}`
-    const el = elements.get(key)
-    const at = cellTimeAt(cell, collageMs)
-    if (!at || cell.source?.still) return
-    const expected = at.ms
-    sync.value[key] = { expected, actual: el && el.readyState >= 1 ? Math.round(el.currentTime * 1000) : null, active }
-    if (!el || el.readyState < 1) return
-    const rate = mediaRate(1, props.rate)
-    if (el.playbackRate !== rate) {
-      el.defaultPlaybackRate = rate
-      el.playbackRate = rate
-    }
-    const sounding = soundingCellKeys.value.has(key)
-    el.muted = !sounding
-    el.volume = sounding && active && !at.frozen ? Math.min(1, Math.max(0, cell.volume * itemFadeAt(r.item, local, length))) : 0
-    // Quieto: en su última imagen (o el collage aún no empieza / ya acabó): parado en su sitio, sin buscar otra vez.
-    if (!active || at.frozen || !props.playing) {
-      if (!el.paused) el.pause()
-      const want = !active && !forced && local < 0 ? (cellTimeAt(cell, r.item.phaseMs)?.ms ?? 0) : expected
-      if (!el.seeking && (exact || Math.abs(el.currentTime * 1000 - want) > 45) && Math.abs(el.currentTime * 1000 - want) > 20) el.currentTime = want / 1000
-      return
-    }
-    const ahead = el.currentTime * 1000 - expected
-    const silentClock = !sounding
-    if (el.paused) {
-      if (silentClock && (clockWaiting() || (ahead > WAIT_DONE_MS && ahead <= WAIT_AHEAD_MAX_MS))) return
-      if (!el.seeking && Math.abs(ahead) > 45) el.currentTime = expected / 1000
-      void el.play().catch(() => {})
-    } else if (silentClock && !el.seeking && ahead > AHEAD_PAUSE_MS && ahead <= WAIT_AHEAD_MAX_MS) {
-      el.pause()
-    } else if (!el.seeking && Math.abs(ahead) > COVER_DRIFT_TOLERANCE_MS) {
-      el.currentTime = expected / 1000
-    }
-  })
-}
-
-/** Un hueco que el <video> no sabe reproducir (o que es muy grande) pide su copia pequeña. */
-function onCellMetadata(r: ResolvedItem, i: number, e: Event) {
-  const cell = r.item.collage?.cells[i]
-  const path = cell?.source?.path
-  const m = path ? store.media.value[path] : null
-  const el = e.target as HTMLVideoElement
-  if (path && ((m && needsCellProxy(m)) || el.videoWidth === 0)) void store.ensureCellProxy(path)
-  syncCollage(r, true)
-}
-
-function onCellError(r: ResolvedItem, i: number) {
-  const path = r.item.collage?.cells[i]?.source?.path
-  if (path) void store.ensureCellProxy(path)
-}
-
 function syncAll(exact = false) {
   for (const r of sounds.value) syncOne(r, exact)
-  for (const r of effects.value) {
-    if (r.item.collage) syncCollage(r, exact)
-    else syncOne(r, exact)
-  }
+  for (const r of effects.value) syncOne(r, exact)
   syncTrying(exact)
 }
 
@@ -417,7 +308,8 @@ watch(
 // Silenciar u ocultar una pista, cambiar el volumen…: al momento.
 watch([sounds, effects, () => props.project], () => void nextTick(() => syncAll(true)))
 
-function onMetadata(r: ResolvedItem) {
+function onMetadata(r: ResolvedItem, e?: Event) {
+  if (r.track.kind === 'effect' && e) checkEffectProxy(r, e.target as HTMLVideoElement)
   syncOne(r, true)
 }
 
@@ -427,7 +319,7 @@ const tryingEl = ref<HTMLVideoElement | null>(null)
 const trying = computed(() => tracks.trying.value)
 const tryingLook = computed<EffectLook>(() => {
   const d = trying.value?.asset.defaults.look
-  return { mix: d?.mix ?? 'normal', opacity: d?.opacity ?? 1, fit: d?.fit ?? 'cover', box: { x: 0.5, y: 0.5, scale: 1, ...d?.box }, keyframes: [], rounded: false }
+  return { mix: d?.mix ?? 'normal', opacity: d?.opacity ?? 1, fit: d?.fit ?? 'cover', box: { x: 0.5, y: 0.5, scale: 1, ...d?.box }, keyframes: [], rounded: false, shape: null }
 })
 const tryingStyle = computed(() => {
   const t = trying.value
@@ -470,7 +362,22 @@ const editRect = computed(() => {
   return { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` }
 })
 
-let drag: { mode: 'move' | 'scale'; x: number; y: number; box: EffectLook['box']; cx: number; cy: number; dist: number; local: number } | null = null
+let drag: {
+  corner: BoxCorner | null
+  x: number
+  y: number
+  box: EffectBox
+  /** El recuadro a tamaño 1 (px del marco). */
+  size1: { width: number; height: number }
+  /** Píxeles del marco por píxel de pantalla. */
+  perScreenPx: number
+  /** Las líneas del imán (las de lo demás no cambian mientras se arrastra: el instante es el mismo). */
+  lines: BoxSnapLines
+  local: number
+} | null = null
+
+/** Las guías del imán mientras está pegado (px del marco). */
+const guides = ref<BoxSnapLines>({ xs: [], ys: [] })
 
 /** Las marcas que se ven, en la vista previa mientras se edita: dónde estará en cada una (con su número). */
 const markDots = computed(() => {
@@ -486,7 +393,22 @@ const markDots = computed(() => {
   }))
 })
 
-function boxDown(mode: 'move' | 'scale', e: PointerEvent) {
+/** Lo demás que se ve en este instante (efectos y «Tu vídeo» de un trozo), para el imán: su recuadro en px. */
+function otherRects(selectedItemId: string) {
+  const t = props.currentMs
+  const W = props.frameWidth
+  const H = props.frameHeight
+  return audibleOrVisible(resolveTracks(props.project, projectTiming(props.project)))
+    .filter((r) => r.track.kind === 'effect' && r.item.id !== selectedItemId && r.item.look && isActive(r, t))
+    .filter((r) => r.item.source.type === 'clip' || pathOf(r.item) !== null)
+    .map((r) => {
+      const m = mediaSize(r.item)
+      const look = r.item.look!
+      return effectRect({ ...look, box: boxAt(look, t - r.startMs) }, m.width, m.height, W, H)
+    })
+}
+
+function boxDown(corner: BoxCorner | null, e: PointerEvent) {
   const r = selectedEffect.value
   if (!r || e.button !== 0) return
   e.preventDefault()
@@ -495,29 +417,42 @@ function boxDown(mode: 'move' | 'scale', e: PointerEvent) {
   const rect = host.getBoundingClientRect()
   // Se edita el valor de este instante (con marcas, el de la marca de la línea; si no la hay, se crea).
   const local = localOf(r)
-  const box = boxAt(r.item.look!, local)
-  const cx = rect.left + box.x * props.frameWidth
-  const cy = rect.top + box.y * props.frameHeight
-  drag = { mode, x: e.clientX, y: e.clientY, box: { ...box }, cx, cy, dist: Math.max(8, Math.hypot(e.clientX - cx, e.clientY - cy)), local }
+  const look = r.item.look!
+  const box = boxAt(look, local)
+  const m = mediaSize(r.item)
+  const one = effectRect({ ...look, box: { x: 0.5, y: 0.5, scale: 1 } }, m.width, m.height, props.frameWidth, props.frameHeight)
+  drag = {
+    corner,
+    x: e.clientX,
+    y: e.clientY,
+    box: { ...box },
+    size1: { width: one.width, height: one.height },
+    perScreenPx: props.frameWidth / Math.max(1, rect.width),
+    lines: boxSnapLines({ width: props.frameWidth, height: props.frameHeight }, otherRects(r.item.id)),
+    local,
+  }
   ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
 }
 
 function boxMove(e: PointerEvent) {
   const r = selectedEffect.value
   if (!drag || !r) return
-  if (drag.mode === 'move') {
-    tracks.previewBoxAt(r.item.id, drag.local, moveEffectBox(drag.box, props.frameWidth, props.frameHeight, e.clientX - drag.x, e.clientY - drag.y))
-  } else {
-    // El tamaño sigue a la distancia del puntero al centro.
-    const k = Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) / drag.dist
-    const scale = Math.min(MAX_EFFECT_SCALE, Math.max(MIN_EFFECT_SCALE, Math.round(drag.box.scale * k * 100) / 100))
-    tracks.previewBoxAt(r.item.id, drag.local, { ...drag.box, scale })
-  }
+  const k = drag.perScreenPx
+  const dx = (e.clientX - drag.x) * k
+  const dy = (e.clientY - drag.y) * k
+  const frame = { width: props.frameWidth, height: props.frameHeight }
+  // Con Alt mantenida, sin imán (como en las pistas).
+  const snap: BoxSnap | null = e.altKey ? null : { lines: drag.lines, threshold: BOX_SNAP_PX * k }
+  // Mover: el centro con el puntero. Una esquina: cambia el tamaño con la contraria quieta.
+  const res = drag.corner ? dragResizeBox(drag.box, drag.size1, frame, drag.corner, dx, dy, snap) : dragMoveBox(drag.box, drag.size1, frame, dx, dy, snap)
+  guides.value = res.guides
+  tracks.previewBoxAt(r.item.id, drag.local, res.box)
 }
 
 function boxUp() {
   if (!drag) return
   drag = null
+  guides.value = { xs: [], ys: [] }
   store.commitPreview()
 }
 
@@ -529,14 +464,6 @@ onBeforeUnmount(() => {
   }
 })
 
-/** Dónde está ahora el collage elegido (para «Huecos»): su recuadro en el instante de la línea. */
-const cellsRect = computed(() => {
-  const r = selectedEffect.value
-  if (!r || !editingCells.value) return null
-  const look = r.item.look!
-  return effectRect({ ...look, box: boxAt(look, localOf(r)) }, props.frameWidth, props.frameHeight, props.frameWidth, props.frameHeight)
-})
-
 defineExpose({ sync })
 
 /** Para las pruebas: cuánto dura en pantalla cada elemento montado. */
@@ -546,40 +473,10 @@ function lengthOf(r: ResolvedItem): number {
 </script>
 
 <template>
-  <div class="track-layers" :class="{ editing: editingBox || editingCells }" data-testid="track-layers" :data-sync="JSON.stringify(sync)">
+  <div class="track-layers" :class="{ editing: editingBox }" data-testid="track-layers" :data-sync="JSON.stringify(sync)">
     <template v-for="r in effects" :key="r.item.id">
-      <div v-if="r.item.collage" class="fx collage" :style="collageStyle(r)" :data-item-id="r.item.id" data-testid="track-collage">
-        <div
-          v-for="c in collageCells(r)"
-          :key="c.key"
-          class="cell"
-          :style="{ ...c.rectStyle, background: BG }"
-          :data-cell="c.i"
-          data-testid="collage-cell"
-        >
-          <template v-if="c.ready">
-            <img v-if="c.still" class="cell-media" :src="c.src" :style="c.contentStyle" alt="" draggable="false" />
-            <video
-              v-else
-              :ref="(el) => register(c.key, el)"
-              class="cell-media"
-              :src="c.src"
-              :style="c.contentStyle"
-              :data-cell-key="c.key"
-              data-testid="collage-cell-video"
-              muted
-              preload="auto"
-              playsinline
-              disablepictureinpicture
-              disableremoteplayback
-              @loadedmetadata="onCellMetadata(r, c.i, $event)"
-              @error="onCellError(r, c.i)"
-            />
-          </template>
-        </div>
-      </div>
       <img
-        v-else-if="r.item.still"
+        v-if="r.item.still"
         class="fx"
         :src="srcOf(r.item)"
         :style="effectStyle(r)"
@@ -603,7 +500,8 @@ function lengthOf(r: ResolvedItem): number {
         playsinline
         disablepictureinpicture
         disableremoteplayback
-        @loadedmetadata="onMetadata(r)"
+        @loadedmetadata="onMetadata(r, $event)"
+        @error="checkEffectProxy(r, null)"
       />
     </template>
     <video
@@ -622,7 +520,7 @@ function lengthOf(r: ResolvedItem): number {
       v-for="r in sounds"
       :key="r.item.id"
       :ref="(el) => register(r.item.id, el)"
-      :src="srcOf(r.item)"
+      :src="srcOf(r.item, 'sound')"
       :data-item-id="r.item.id"
       :data-start-ms="r.startMs"
       data-testid="track-sound"
@@ -638,13 +536,16 @@ function lengthOf(r: ResolvedItem): number {
       data-testid="mark-dot"
       aria-hidden="true"
     >{{ d.n }}</span>
-    <CollageCells v-if="cellsRect && selectedEffect" :item="selectedEffect.item" :rect="cellsRect" />
+    <template v-if="editRect">
+      <span v-for="x in guides.xs" :key="`gx${x}`" class="snap-guide v" :style="{ left: `${x}px` }" data-testid="box-guide" :data-axis="'x'" :data-at="x" aria-hidden="true" />
+      <span v-for="y in guides.ys" :key="`gy${y}`" class="snap-guide h" :style="{ top: `${y}px` }" data-testid="box-guide" :data-axis="'y'" :data-at="y" aria-hidden="true" />
+    </template>
     <div
       v-if="editRect"
       class="box-editor"
       :style="editRect"
       data-testid="box-editor"
-      @pointerdown="boxDown('move', $event)"
+      @pointerdown="boxDown(null, $event)"
       @pointermove="boxMove"
       @pointerup="boxUp"
       @pointercancel="boxUp"
@@ -655,7 +556,8 @@ function lengthOf(r: ResolvedItem): number {
         class="handle"
         :class="corner"
         :data-testid="`box-handle-${corner}`"
-        @pointerdown="boxDown('scale', $event)"
+        :data-corner="corner"
+        @pointerdown="boxDown(corner as BoxCorner, $event)"
         @pointermove="boxMove"
         @pointerup="boxUp"
         @pointercancel="boxUp"
@@ -680,18 +582,6 @@ function lengthOf(r: ResolvedItem): number {
   object-fit: fill;
   pointer-events: none;
   transform-origin: center;
-}
-.collage {
-  overflow: hidden;
-}
-.cell {
-  position: absolute;
-  overflow: hidden;
-}
-.cell-media {
-  position: absolute;
-  object-fit: fill;
-  pointer-events: none;
 }
 .mark-dot {
   position: absolute;
@@ -722,6 +612,25 @@ function lengthOf(r: ResolvedItem): number {
     0 0 0 9999px rgb(0 0 0 / 0.18);
   cursor: move;
   touch-action: none;
+}
+.snap-guide {
+  position: absolute;
+  z-index: 42;
+  pointer-events: none;
+  background: #ff4fd8;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+.snap-guide.v {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  margin-left: -0.5px;
+}
+.snap-guide.h {
+  left: 0;
+  right: 0;
+  height: 1px;
+  margin-top: -0.5px;
 }
 .handle {
   position: absolute;

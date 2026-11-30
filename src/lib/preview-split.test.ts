@@ -1,21 +1,26 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SPLIT, fractionFor, LIBRARY_MIN_BOTTOM_PX, LIBRARY_TOP_PX, loadSplit, MIN_BOTTOM_PX, MIN_TOP_PX, nearestPreset, saveSplit, SPLIT_PRESETS, topHeightPx } from './preview-split'
+import { DEFAULT_SPLIT, fractionFor, loadSplit, MIN_BOTTOM_PX, MIN_PLAYER_PX, MIN_SIDE_PX, MIN_TOP_PX, nearestPreset, previewColumnPx, saveSplit, topHeightPx } from './preview-split'
 
 describe('reparto entre vista previa y pistas', () => {
   it('respeta los mínimos de los dos lados', () => {
-    expect(topHeightPx(0.5, 600)).toBe(300)
-    expect(topHeightPx(0.05, 600)).toBe(MIN_TOP_PX)
-    expect(topHeightPx(0.95, 600)).toBe(600 - MIN_BOTTOM_PX)
+    expect(topHeightPx(0.5, 800)).toBe(400)
+    expect(topHeightPx(0.05, 800)).toBe(MIN_TOP_PX)
+    expect(topHeightPx(0.95, 800)).toBe(800 - MIN_BOTTOM_PX)
     // Si no caben los dos mínimos, a partes iguales.
     expect(topHeightPx(0.8, 300)).toBe(150)
   })
 
-  it('con la biblioteca abierta, arriba crece hasta lo cómodo si cabe', () => {
-    expect(topHeightPx(SPLIT_PRESETS.small, 900, { library: true })).toBe(LIBRARY_TOP_PX)
-    // En una ventana baja, lo que deje el mínimo de las pistas.
-    expect(topHeightPx(SPLIT_PRESETS.small, 590, { library: true })).toBe(590 - LIBRARY_MIN_BOTTOM_PX)
-    // Si ya era más grande, no se encoge.
-    expect(topHeightPx(0.8, 1000, { library: true })).toBe(800)
+  it('la vista previa se ciñe al marco y lo que sobra es para la biblioteca', () => {
+    const chrome = { width: 32, height: 90 }
+    // Horizontal con 450 px de alto: marco de 360 × 640, más los márgenes.
+    expect(previewColumnPx({ widthPx: 2000, heightPx: 450, aspect: 16 / 9, chrome })).toBe(672)
+    // Más alto: más ancho, pero sin quitarle a la biblioteca su mínimo.
+    expect(previewColumnPx({ widthPx: 2000, heightPx: 900, aspect: 16 / 9, chrome })).toBe(Math.ceil(810 * (16 / 9) + 32))
+    expect(previewColumnPx({ widthPx: 1200, heightPx: 900, aspect: 16 / 9, chrome })).toBe(1200 - MIN_SIDE_PX)
+    // Vertical: el marco es estrecho y se queda el mínimo de los controles (el marco, centrado dentro).
+    expect(previewColumnPx({ widthPx: 1044, heightPx: 320, aspect: 9 / 16, chrome })).toBe(MIN_PLAYER_PX)
+    // Si no caben los dos mínimos, en proporción.
+    expect(previewColumnPx({ widthPx: 490, heightPx: 320, aspect: 1, chrome })).toBe(304)
   })
 
   it('arrastrar da una fracción dentro de los límites; los tamaños fijos se reconocen', () => {

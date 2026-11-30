@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Cabecera de una fila de la vista de pistas (columna fija a la izquierda): su nombre (se cambia pulsándolo),
-// «Silenciar» (sonido y fila «Vídeo») u «Ocultar» (efectos), con el estado bien visible, «Escuchar solo esta»
-// (las de sonido y la fila «Vídeo») y «Quitar pista». Todo cabe en el alto de su fila (lo comprueban las e2e).
+// «Silenciar» y «Ocultar» en todas (la fila «Vídeo», las de sonido y las de efectos), con el estado en el propio
+// botón (pulsado), «Escuchar solo esta» (las de sonido y la fila «Vídeo») y «Quitar pista». Silenciada, la fila
+// apenas se atenúa; oculta, se ve desactivada. Todo cabe en el alto de su fila (lo comprueban las e2e).
 import { computed, nextTick, ref } from 'vue'
 import { isSoloSound, type Track } from '../../domain'
 import { store, tracks } from '../../store'
@@ -9,24 +10,36 @@ import AppIcon from '../AppIcon.vue'
 
 const props = defineProps<{ track?: Track; main?: boolean; onTop?: boolean }>()
 
-const off = computed(() => (props.main ? store.project.value.mainMuted : props.track?.kind === 'sound' ? props.track.muted : !!props.track?.hidden))
-const isSound = computed(() => props.main || props.track?.kind === 'sound')
-const toggleLabel = computed(() => (isSound.value ? (off.value ? 'Silenciada' : 'Silenciar') : off.value ? 'Oculta' : 'Ocultar'))
-const toggleTitle = computed(() =>
-  isSound.value ? (off.value ? 'No se oye: pulsa para que vuelva a sonar' : 'Que no se oiga esta fila') : off.value ? 'No se ve: pulsa para que vuelva a verse' : 'Que no se vea esta fila',
-)
+const muted = computed(() => (props.main ? store.project.value.mainMuted : !!props.track?.muted))
+const hidden = computed(() => (props.main ? store.project.value.mainHidden : !!props.track?.hidden))
+const isEffect = computed(() => props.track?.kind === 'effect')
+const muteLabel = computed(() => (muted.value ? 'Silenciada' : 'Silenciar'))
+const hideLabel = computed(() => (hidden.value ? 'Oculta' : 'Ocultar'))
+const muteTitle = computed(() => {
+  if (muted.value) return 'No se oye: pulsa para que vuelva a sonar'
+  if (props.main) return 'Que no se oiga el sonido de los trozos'
+  return isEffect.value ? 'Que no se oiga el sonido de los vídeos de esta pista (se siguen viendo)' : 'Que no se oiga esta pista'
+})
+const hideTitle = computed(() => {
+  if (hidden.value) return props.main ? 'La imagen de los trozos no se ve: pulsa para que vuelva a verse' : 'Fuera del vídeo: pulsa para que vuelva'
+  if (props.main) return 'Que no se vea la imagen de los trozos (negro; se siguen oyendo y lo de las pistas de efectos se ve encima)'
+  return isEffect.value ? 'Que no se vea ni se oiga esta pista' : 'Dejar esta pista fuera del vídeo (tampoco suena)'
+})
 
 /** La fila de sonido a la que se refiere (la fila «Vídeo» o una pista de sonido). */
 const soundRow = computed(() => (props.main ? 'main' : props.track?.kind === 'sound' ? props.track.id : null))
 /** «Solo esta» tiene sentido si hay alguna otra fila que suene (o pueda sonar). */
-const canSolo = computed(() => soundRow.value !== null && (!props.main || store.project.value.tracks.some((t) => t.kind === 'sound')))
+const canSolo = computed(() => soundRow.value !== null && (!props.main || store.project.value.tracks.length > 0))
 const solo = computed(() => soundRow.value !== null && isSoloSound(store.project.value, soundRow.value))
 const soloTitle = computed(() => (solo.value ? 'Solo se oye esta fila: pulsa para que vuelva a sonar todo' : 'Escuchar solo esta fila (silencia las demás)'))
 
-function toggle() {
-  if (props.main) tracks.setMainMuted(!store.project.value.mainMuted)
-  else if (props.track?.kind === 'sound') tracks.setTrackMuted(props.track.id, !props.track.muted)
-  else if (props.track) tracks.setTrackHidden(props.track.id, !props.track.hidden)
+function toggleMute() {
+  if (props.main) tracks.setMainMuted(!muted.value)
+  else if (props.track) tracks.setTrackMuted(props.track.id, !muted.value)
+}
+function toggleHide() {
+  if (props.main) tracks.setMainHidden(!hidden.value)
+  else if (props.track) tracks.setTrackHidden(props.track.id, !hidden.value)
 }
 
 const editing = ref(false)
@@ -47,7 +60,12 @@ function finishRename(save: boolean) {
 </script>
 
 <template>
-  <div class="track-header" :class="{ main, off, effect: track?.kind === 'effect' }" :data-testid="main ? 'main-header' : 'track-header'" :data-track-id="track?.id">
+  <div
+    class="track-header"
+    :class="{ main, off: hidden, muted: muted && !hidden, effect: track?.kind === 'effect' }"
+    :data-testid="main ? 'main-header' : 'track-header'"
+    :data-track-id="track?.id"
+  >
     <div class="name-line">
       <AppIcon :name="main ? 'film' : track?.kind === 'sound' ? 'sound' : 'light'" :size="18" />
       <input
@@ -68,17 +86,30 @@ function finishRename(save: boolean) {
     </div>
     <div class="actions">
       <button
-        class="mini"
-        :class="{ on: off }"
+        class="mini toggle"
+        :class="{ on: muted }"
         type="button"
-        :aria-pressed="off"
-        :title="toggleTitle"
-        :aria-label="toggleLabel"
-        :data-testid="main ? 'main-mute' : 'track-toggle'"
-        @click="toggle"
+        :aria-pressed="muted"
+        :title="muteTitle"
+        aria-label="Silenciar"
+        :data-testid="main ? 'main-mute' : 'track-mute'"
+        @click="toggleMute"
       >
-        <AppIcon :name="isSound ? (off ? 'mute' : 'sound') : off ? 'eye-off' : 'eye'" :size="18" />
-        <span class="txt">{{ toggleLabel }}</span>
+        <AppIcon :name="muted ? 'mute' : 'sound'" :size="18" />
+        <span class="txt">{{ muteLabel }}</span>
+      </button>
+      <button
+        class="mini toggle"
+        :class="{ on: hidden }"
+        type="button"
+        :aria-pressed="hidden"
+        :title="hideTitle"
+        aria-label="Ocultar"
+        :data-testid="main ? 'main-hide' : 'track-hide'"
+        @click="toggleHide"
+      >
+        <AppIcon :name="hidden ? 'eye-off' : 'eye'" :size="18" />
+        <span class="txt">{{ hideLabel }}</span>
       </button>
       <button
         v-if="soundRow !== null && canSolo"
@@ -124,8 +155,12 @@ function finishRename(save: boolean) {
   height: var(--video-row);
   background: #e6ebf0;
 }
+/* Oculta: se ve desactivada. Silenciada: apenas cambia (lo dice su botón, pulsado). */
 .track-header.off {
   background: var(--surface-sunken);
+}
+.track-header.off .name-line {
+  opacity: 0.55;
 }
 .name-line {
   display: flex;
@@ -205,7 +240,12 @@ function finishRename(save: boolean) {
 .mini:hover {
   border-color: var(--text-muted);
 }
-.mini.on {
+.mini.toggle {
+  padding: 0 5px;
+  color: var(--text-muted);
+}
+/* Pulsado: el botón lo dice (silenciada u oculta), sin que la fila parezca desactivada. */
+.mini.toggle.on {
   background: var(--warn-soft);
   border-color: var(--warn);
   color: var(--warn);
@@ -228,10 +268,16 @@ function finishRename(save: boolean) {
   color: var(--bad);
   border-color: var(--bad);
 }
-/* Cabecera estrecha: el botón de silenciar u ocultar se queda en icono (el estado sigue en su color). */
-@container (max-width: 170px) {
+/* «Silenciar» y «Ocultar» en icono (el nombre, en el título y el nombre accesible); con sitio de sobra, con texto. */
+.mini .txt {
+  display: none;
+}
+@container (min-width: 300px) {
   .mini .txt {
-    display: none;
+    display: inline;
+  }
+  .mini.toggle {
+    padding: 0 8px;
   }
 }
 @media (max-height: 860px) {

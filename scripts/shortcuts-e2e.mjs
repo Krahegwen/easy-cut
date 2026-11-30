@@ -187,7 +187,7 @@ async function checkHints(where) {
     const active = window.__easyCut.shortcuts();
     // Visibles y sin nada encima (con un diálogo abierto, las de la pantalla de debajo no cuentan).
     const uncovered = (h) => { const r = h.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!top && (top === h || h.contains(top) || top.contains(h) || (h.closest('button') && h.closest('button').contains(top))) };
-    const hints = [...document.querySelectorAll('[data-key-hint]')].filter((h) => h.getClientRects().length > 0 && !h.closest('[data-keys-list]') && uncovered(h));
+    const hints = [...document.querySelectorAll('[data-key-hint]')].filter((h) => h.getClientRects().length > 0 && getComputedStyle(h).visibility !== 'hidden' && !h.closest('[data-keys-list]') && uncovered(h));
     const problems = [];
     const labels = [];
     for (const h of hints) {
@@ -434,7 +434,7 @@ try {
 
     // Botones visibles para lo mismo
     await app.click('[data-testid=copy-clip]')
-    await app.waitFor('return !document.querySelector("[data-testid=paste-clip]").disabled', { what: '«Pegar» activo' })
+    await app.waitFor('return window.__easyCut.store.pasteAvailable.value', { what: '«Pegar» activo' })
     await app.click('[data-testid=paste-clip]')
     await sleep(300)
     check('Los botones «Copiar» y «Pegar» hacen lo mismo', (await clips()).length === before.length + 1)

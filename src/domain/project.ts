@@ -2,7 +2,7 @@
 // Todos los tiempos son milisegundos enteros. Nada de DOM ni de Node aquí.
 
 import { isEasing, isMotionEasing, type Easing, type MotionEasing } from './motion'
-import { normalizeCollage } from './collage'
+import { migrateCollageItem } from './collage'
 import { parseEntry, resolveJoins, joinToMs, sameEntry as sameClipEntry, type ClipEntry, type ResolvedJoin } from './transitions'
 
 export interface TimeRange {
@@ -157,53 +157,7 @@ export interface ItemAnchor {
  * fondo puede llevar su propio vídeo encima, encogerlo hasta una esquina y volver a pantalla completa con las
  * mismas marcas de sitio y tamaño que una pegatina.
  */
-export type ItemSource = { type: 'file'; path: string } | { type: 'library'; assetId: string } | { type: 'clip'; clipId: string } | { type: 'collage' }
-
-/** La separación entre los huecos de un collage: raya oscura (de serie), raya blanca o ninguna. */
-export type CollageGap = 'dark' | 'white' | 'none'
-/** Cómo va un vídeo en su hueco: «Llenar el hueco» (recorta lo que sobra) o «Entero» (con bandas de fondo). */
-export type CellFit = 'fill' | 'whole'
-
-/** El fichero de un hueco (un vídeo o una foto del ordenador; un sonido no vale), con lo que hace falta de él. */
-export interface CollageCellSource {
-  path: string
-  /** Duración del vídeo (0 en una foto). */
-  durationMs: number
-  still: boolean
-  hasAudio: boolean
-  /** Ancho y alto visibles (con el giro aplicado); 0 si no se sabe. */
-  width: number
-  height: number
-}
-
-/** Un hueco del collage. */
-export interface CollageCell {
-  /** null = hueco vacío (se ve el fondo liso). */
-  source: CollageCellSource | null
-  /** Desde qué instante de su vídeo empieza (ms). Corre a velocidad normal; si se acaba, se queda en su última imagen. */
-  startMs: number
-  fit: CellFit
-  /** Encuadre dentro del hueco: zoom ≥ 1 y desplazamiento −1..1 (como el de un trozo). */
-  zoom: number
-  offsetX: number
-  offsetY: number
-  /** Silenciado (de serie suena, si su vídeo tiene sonido). */
-  muted: boolean
-  /** 0 a 1,5 (1 = como viene), como un sonido de las pistas. */
-  volume: number
-}
-
-/**
- * Un collage (en un elemento de una pista de efectos con `source: { type: 'collage' }`): una plantilla con varios
- * vídeos dentro. Ver collage.ts.
- */
-export interface Collage {
-  /** La plantilla (ver COLLAGE_LAYOUTS). */
-  layoutId: string
-  gap: CollageGap
-  /** Tantos como huecos tiene la plantilla, en su orden. */
-  cells: CollageCell[]
-}
+export type ItemSource = { type: 'file'; path: string } | { type: 'library'; assetId: string } | { type: 'clip'; clipId: string }
 
 /** normal: se pone encima (con su transparencia, si la trae) · light: «como luz», el negro desaparece. */
 export type EffectMix = 'normal' | 'light'
@@ -246,6 +200,25 @@ export interface EffectLook {
   keyframes: BoxKeyframe[]
   /** Esquinas redondeadas cuando no llena el marco (el vídeo de un trozo en una esquina). Ver cornerRadius. */
   rounded: boolean
+  /**
+   * Forma propia del recuadro (null = la de siempre: a tamaño 1, lo que da `fit` en el marco entero). Con forma,
+   * el recuadro a tamaño 1 mide `width` × `height` del marco y el fichero va dentro según `fit` («cover» recorta
+   * al recuadro; «contain» lo deja entero y lo que sobra es transparente). Ver EffectShape.
+   */
+  shape: EffectShape | null
+}
+
+/**
+ * La forma de un recuadro que no es la del marco (los vídeos de un collage, cada uno en su hueco). Fija para todo
+ * el elemento: las marcas solo cambian el sitio y el tamaño (`box.scale` la multiplica).
+ */
+export interface EffectShape {
+  /** Ancho y alto del recuadro a tamaño 1, como fracción del ancho y del alto del marco (0..1]. */
+  width: number
+  height: number
+  /** Encuadre dentro del recuadro con «cover»: −1 pega el borde izquierdo / de arriba, 0 centra, 1 el otro. */
+  panX: number
+  panY: number
 }
 
 /** Un sonido o un efecto colocado en el tiempo en una pista. */
@@ -282,11 +255,6 @@ export interface TrackItem {
   fadeOutEasing: Easing
   /** Solo en los efectos: cómo se ve. */
   look: EffectLook | null
-  /**
-   * Solo en un collage (`source.type === 'collage'`): su plantilla y sus huecos. Un collage dura lo que se elija
-   * (`durationMs`, como una foto) y `phaseMs` es por dónde va (al recortarlo por delante o partirlo).
-   */
-  collage: Collage | null
 }
 
 export interface Track {
@@ -294,9 +262,9 @@ export interface Track {
   kind: TrackKind
   /** Nombre editable («Música», «Sonidos», «Efectos»). */
   name: string
-  /** Pista de sonido silenciada. */
+  /** Silenciada: no suena (una de efectos se sigue viendo, sin el sonido de sus vídeos). */
   muted: boolean
-  /** Pista de efectos ocultada. */
+  /** Oculta: fuera del vídeo (ni se ve ni suena; también una de sonido). */
   hidden: boolean
   /** Elementos de la pista, sin solaparse (se ordenan por tiempo al resolverlos). */
   items: TrackItem[]
@@ -334,13 +302,15 @@ export interface MediaEntry {
 }
 
 /**
- * Versión 7: el collage (un elemento de las pistas de efectos con varios vídeos dentro, `TrackItem.collage`). La 6
- * (transiciones entre trozos, `Clip.entry`) se migra sin collages. La 5 (aparecer y desaparecer con curva, en trozos, sonidos y
+ * Versión 8: los efectos pueden tener un recuadro con forma propia (`EffectLook.shape`) y ya no hay elemento
+ * collage: cada collage de la 7 pasa a pistas de efectos nuevas, una por hueco con vídeo (ver migrateCollageItem en
+ * collage.ts). También `mainHidden` (la fila «Vídeo» oculta) y pistas de efectos silenciadas y de sonido ocultas (si
+ * faltan al leer, false). La 6 (transiciones entre trozos, `Clip.entry`) se migra sin collages. La 5 (aparecer y desaparecer con curva, en trozos, sonidos y
  * efectos), la 4 (con `media`, la lista de sus ficheros), la 3 (con `mainMuted` y `tracks`), la 2 (trozos con
  * `picture` y `sourceHasVideo`) y la 1 se migran al leerlas: sin transiciones (corte seco), y lo que tenía
  * «entrada/salida suave» pasa a la curva «Al mismo ritmo» con la misma duración (se ve y se oye igual).
  */
-export const PROJECT_VERSION = 7 as const
+export const PROJECT_VERSION = 8 as const
 
 export interface Project {
   version: typeof PROJECT_VERSION
@@ -350,6 +320,8 @@ export interface Project {
   targetDurationMs: number | null
   /** Silencia el sonido de todos los trozos de la fila principal (sin tocar cada uno). */
   mainMuted: boolean
+  /** Oculta la imagen de todos los trozos (negro; lo de las pistas de efectos se sigue viendo y los trozos suenan). */
+  mainHidden: boolean
   /** Pistas de sonidos y efectos. El orden de las de efectos es el de apilado: la primera, encima. */
   tracks: Track[]
   /** Ficheros traídos al proyecto, en el orden en que se trajeron (ver MediaEntry). */
@@ -368,7 +340,7 @@ export const MAX_ZOOM = 4
 // Creación
 
 export function createProject(aspect: AspectRatio = '16:9'): Project {
-  return { version: PROJECT_VERSION, aspect, clips: [], targetDurationMs: null, mainMuted: false, tracks: [], media: [] }
+  return { version: PROJECT_VERSION, aspect, clips: [], targetDurationMs: null, mainMuted: false, mainHidden: false, tracks: [], media: [] }
 }
 
 export type IdFactory = () => string
@@ -1235,8 +1207,6 @@ export function usedMediaPaths(project: Project): string[] {
   for (const t of project.tracks) {
     for (const i of t.items) {
       if (i.source.type === 'file') add(i.source.path)
-      // Los vídeos de los huecos de un collage.
-      if (i.collage) for (const c of i.collage.cells) if (c.source) add(c.source.path)
     }
   }
   return out
@@ -1268,8 +1238,6 @@ function inferredEntry(project: Project, path: string): MediaEntry | null {
   }
   for (const t of project.tracks) {
     for (const i of t.items) {
-      const cell = i.collage?.cells.find((c) => c.source?.path === path)?.source
-      if (cell) return { ...base(cell.still ? 'image' : 'video', cell.durationMs, cell.hasAudio), width: cell.width, height: cell.height }
       if (i.source.type !== 'file' || i.source.path !== path) continue
       const kind: MediaKind = i.still ? 'image' : t.kind === 'effect' ? 'video' : 'sound'
       return base(kind, i.sourceDurationMs, i.hasAudio)
@@ -1384,6 +1352,7 @@ export function serializeProject(project: Project, meta: { name?: string } = {})
       clips: project.clips,
       targetDurationMs: project.targetDurationMs,
       mainMuted: project.mainMuted,
+      mainHidden: project.mainHidden,
       tracks: project.tracks,
       media: project.media,
     },
@@ -1434,13 +1403,13 @@ export function parseProject(json: string): Project {
   const clips = parsedClips.map((c) => c.clip)
   const target = typeof p.targetDurationMs === 'number' && p.targetDurationMs > 0 ? Math.round(p.targetDurationMs) : null
   // Migración 1/2 → 3: sin pistas y con el sonido de la fila principal puesto.
-  const parsedTracks = version < 3 || !Array.isArray(p.tracks) ? [] : parseTracks(p.tracks)
+  const parsedTracks = version < 3 || !Array.isArray(p.tracks) ? [] : parseTracks(p.tracks, LEGACY_ASPECT_VALUES[aspect], version)
   // «El vídeo de este trozo» solo vale pegado a un trozo que existe y que tiene imagen, y uno por trozo.
   const tracks = keepValidClipVideos(parsedTracks, clips)
   // Migración 1/2/3 → 4: la lista de ficheros sale de lo que usa el proyecto (sin medir: se mide al abrirlo).
   // En la 4, la guardada, y lo que falte en ella (un fichero a mano en el JSON) se añade igual.
   const media = version >= 4 && Array.isArray(p.media) ? parseMediaPool(p.media) : []
-  let project: Project = { version: PROJECT_VERSION, aspect, clips, targetDurationMs: target, mainMuted: version >= 3 && p.mainMuted === true, tracks, media }
+  let project: Project = { version: PROJECT_VERSION, aspect, clips, targetDurationMs: target, mainMuted: version >= 3 && p.mainMuted === true, mainHidden: p.mainHidden === true, tracks, media }
   // Migración 4 → 5: la esquina de cada trozo pasa a las pistas, con el mismo sitio y tamaño.
   const insets = parsedClips.flatMap((c) => (c.inset ? [{ clipId: c.clip.id, inset: c.inset }] : []))
   if (insets.length) project = migrateInsets(project, insets)
@@ -1496,8 +1465,7 @@ function migrateInsets(project: Project, insets: { clipId: string; inset: Inset 
       fadeOutMs: 0,
       fadeInEasing: 'linear',
       fadeOutEasing: 'linear',
-      look: { mix: 'normal', opacity: 1, box: legacyInsetBox(inset, project.aspect), fit: 'cover', keyframes: [], rounded: true },
-      collage: null,
+      look: { mix: 'normal', opacity: 1, box: legacyInsetBox(inset, project.aspect), fit: 'cover', keyframes: [], rounded: true, shape: null },
     }
   })
   let id = MIGRATED_CORNER_TRACK_ID
@@ -1576,6 +1544,25 @@ export function normalizeLook(raw: unknown): EffectLook {
     fit: l.fit === 'contain' ? 'contain' : 'cover',
     keyframes: normalizeKeyframes(l.keyframes),
     rounded: l.rounded === true,
+    shape: normalizeShape(l.shape),
+  }
+}
+
+/** Lo más estrecho que puede ser un recuadro con forma propia (fracción del marco). */
+export const MIN_SHAPE_SIZE = 0.02
+
+/** Una forma propia en valores válidos; null si no la hay o no se entiende (el recuadro de siempre). */
+export function normalizeShape(raw: unknown): EffectShape | null {
+  if (!isObject(raw)) return null
+  const width = finiteOr(raw.width, NaN)
+  const height = finiteOr(raw.height, NaN)
+  if (!(width > 0) || !(height > 0)) return null
+  const pan = (v: unknown) => clampNumber(finiteOr(v, 0), -1, 1)
+  return {
+    width: clampNumber(width, MIN_SHAPE_SIZE, 1),
+    height: clampNumber(height, MIN_SHAPE_SIZE, 1),
+    panX: pan(raw.panX),
+    panY: pan(raw.panY),
   }
 }
 
@@ -1605,21 +1592,40 @@ function normalizeKeyframes(raw: unknown): BoxKeyframe[] {
  * Elementos de las pistas guardadas. Lo que no se entienda se descarta (el elemento o la pista entera),
  * nunca el proyecto: las pistas son un añadido sobre los trozos.
  */
-function parseTracks(raw: unknown[]): Track[] {
+function parseTracks(raw: unknown[], frameAspect: number, version: number = PROJECT_VERSION): Track[] {
   const tracks: Track[] = []
+  const ids = new Set(raw.flatMap((t) => (isObject(t) && typeof t.id === 'string' ? [t.id] : [])))
   for (const t of raw) {
     if (!isObject(t) || typeof t.id !== 'string' || t.id === '') continue
     const kind: TrackKind | null = t.kind === 'sound' || t.kind === 'effect' ? t.kind : null
     if (!kind) continue
-    const items = Array.isArray(t.items) ? t.items.flatMap((i) => parseTrackItem(i, kind)) : []
-    tracks.push({
-      id: t.id,
-      kind,
-      name: typeof t.name === 'string' && t.name.trim() !== '' ? t.name.slice(0, 40) : kind === 'sound' ? 'Sonidos' : 'Efectos',
-      muted: kind === 'sound' && t.muted === true,
-      hidden: kind === 'effect' && t.hidden === true,
-      items,
+    const items: TrackItem[] = []
+    // Migración 7 → 8: los vídeos de cada collage van a pistas nuevas en el sitio de esta (uno por pista: los de
+    // los collages de una misma pista no se pisan, así que el hueco k de cada uno comparte la pista k).
+    const lanes: TrackItem[][] = []
+    let hadCollage = false
+    for (const i of Array.isArray(t.items) ? t.items : []) {
+      if (kind === 'effect' && isObject(i) && isObject(i.source) && i.source.type === 'collage') {
+        hadCollage = true
+        migrateCollageItem(i, frameAspect).forEach((piece, k) => (lanes[k] ??= []).push(...parseTrackItem(piece, 'effect')))
+        continue
+      }
+      items.push(...parseTrackItem(i, kind))
+    }
+    // Hasta la 7, solo se silenciaban las de sonido y solo se ocultaban las de efectos (lo otro no contaba).
+    const hidden = t.hidden === true && (version >= 8 || kind === 'effect')
+    const muted = t.muted === true && (version >= 8 || kind === 'sound')
+    const name = typeof t.name === 'string' && t.name.trim() !== '' ? t.name.slice(0, 40) : kind === 'sound' ? 'Sonidos' : 'Efectos'
+    lanes.forEach((laneItems, k) => {
+      if (laneItems.length === 0) return
+      let id = `${t.id}-collage-${k + 1}`
+      for (let n = 2; ids.has(id); n++) id = `${t.id}-collage-${k + 1}-${n}`
+      ids.add(id)
+      tracks.push({ id, kind: 'effect', name: `Collage, vídeo ${k + 1}`, muted, hidden, items: laneItems })
     })
+    // La pista que solo tenía collages ya no hace falta.
+    if (hadCollage && items.length === 0) continue
+    tracks.push({ id: t.id, kind, name, muted, hidden, items })
   }
   return tracks
 }
@@ -1631,7 +1637,6 @@ function parseTrackItem(raw: unknown, kind: TrackKind): TrackItem[] {
   if (isObject(s) && s.type === 'file' && typeof s.path === 'string' && s.path !== '') source = { type: 'file', path: s.path }
   else if (isObject(s) && s.type === 'library' && typeof s.assetId === 'string' && s.assetId !== '') source = { type: 'library', assetId: s.assetId }
   else if (isObject(s) && s.type === 'clip' && typeof s.clipId === 'string' && s.clipId !== '' && kind === 'effect') return parseClipVideoItem(raw, s.clipId)
-  else if (isObject(s) && s.type === 'collage' && kind === 'effect') return parseCollageItem(raw)
   else return []
   const still = kind === 'effect' && raw.still === true
   const sourceDurationMs = still ? 0 : Math.round(finiteOr(raw.sourceDurationMs, 0))
@@ -1670,43 +1675,6 @@ function parseTrackItem(raw: unknown, kind: TrackKind): TrackItem[] {
       fadeInEasing: isEasing(raw.fadeInEasing) ? raw.fadeInEasing : 'linear',
       fadeOutEasing: isEasing(raw.fadeOutEasing) ? raw.fadeOutEasing : 'linear',
       look: kind === 'effect' ? normalizeLook(raw.look) : null,
-      collage: null,
-    },
-  ]
-}
-
-/**
- * Un collage: dura lo que se eligió (como una foto; null = hasta el final del vídeo), con `phaseMs` (por dónde va,
- * sin vueltas). Si la plantilla o los huecos no se entienden, se descarta el elemento (nunca el proyecto).
- */
-function parseCollageItem(raw: Record<string, unknown>): TrackItem[] {
-  if (typeof raw.id !== 'string' || raw.id === '') return []
-  const collage = normalizeCollage(raw.collage)
-  if (!collage) return []
-  const a = isObject(raw.anchor) ? raw.anchor : {}
-  const duration = raw.durationMs === null ? null : Math.round(finiteOr(raw.durationMs, NaN))
-  return [
-    {
-      id: raw.id,
-      source: { type: 'collage' },
-      name: typeof raw.name === 'string' && raw.name !== '' ? raw.name.slice(0, 80) : `Collage de ${collage.cells.length}`,
-      sourceDurationMs: 0,
-      still: false,
-      hasAudio: false,
-      anchor: { clipId: typeof a.clipId === 'string' && a.clipId !== '' ? a.clipId : null, offsetMs: Math.round(finiteOr(a.offsetMs, 0)) },
-      inMs: 0,
-      outMs: 0,
-      phaseMs: Math.max(0, Math.round(finiteOr(raw.phaseMs, 0))),
-      repeat: false,
-      durationMs: duration === null || !Number.isFinite(duration) ? null : Math.max(MIN_SEGMENT_MS, duration),
-      volume: 0,
-      fadeInMs: Math.max(0, Math.round(finiteOr(raw.fadeInMs, 0))),
-      fadeOutMs: Math.max(0, Math.round(finiteOr(raw.fadeOutMs, 0))),
-      fadeInEasing: isEasing(raw.fadeInEasing) ? raw.fadeInEasing : 'linear',
-      fadeOutEasing: isEasing(raw.fadeOutEasing) ? raw.fadeOutEasing : 'linear',
-      // Siempre «Normal» y con la forma del marco (su recuadro a tamaño 1 es el marco entero).
-      look: { ...normalizeLook(raw.look), mix: 'normal', fit: 'cover', rounded: false },
-      collage,
     },
   ]
 }
@@ -1735,7 +1703,6 @@ function parseClipVideoItem(raw: Record<string, unknown>, clipId: string): Track
       fadeInEasing: 'linear',
       fadeOutEasing: 'linear',
       look: normalizeLook(raw.look),
-      collage: null,
     },
   ]
 }
