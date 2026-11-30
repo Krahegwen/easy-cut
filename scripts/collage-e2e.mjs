@@ -320,6 +320,13 @@ try {
       await sleep(300)
       await guideFits(`${w}×${h}`)
       await visibleKeyHintsAreShortcuts(`la guía, ${w}×${h}`)
+      // Al bajar por la lista, la barra con las distribuciones y «Hacer un collage con estos» se queda a la vista.
+      const sticky = await app.evaluate(`const c = document.querySelector('[data-testid=library-computer]'); c.scrollTop = c.scrollHeight;
+        const cr = c.getBoundingClientRect(), bar = document.querySelector('[data-testid=pool-collage-bar]').getBoundingClientRect(), mk = document.querySelector('[data-testid=pool-collage-make]').getBoundingClientRect();
+        const hit = document.elementFromPoint(mk.left + mk.width / 2, mk.top + mk.height / 2);
+        const out = { scrolled: c.scrollTop, barTop: Math.round(bar.top - cr.top), makeIn: mk.top >= cr.top - 0.5 && mk.bottom <= cr.bottom + 0.5 && mk.right <= cr.right + 0.5, makeOnTop: !!hit?.closest('[data-testid=pool-collage-make]') };
+        c.scrollTop = 0; return out`)
+      check(`La barra de la guía se queda fija al bajar por la lista y «Hacer un collage con estos» cabe (${w}×${h})`, sticky.makeIn && sticky.makeOnTop && sticky.barTop >= -1 && sticky.barTop <= 12, JSON.stringify(sticky))
       await shot(`collage-03-guia-${w}x${h}.png`)
     }
     await app.setViewport(1280, 800)

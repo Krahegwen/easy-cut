@@ -332,6 +332,7 @@ onBeforeUnmount(() => {
   hover.release()
   stopSound()
   stopCardDrag()
+  guideObserver?.disconnect()
 })
 
 function progressOf(a: LibraryAsset): number | null {
@@ -366,6 +367,25 @@ function toggleCollagePick(path: string) {
   const list = collagePick.value
   if (!list) return
   collagePick.value = list.includes(path) ? list.filter((p) => p !== path) : list.length >= MAX_COLLAGE_CELLS ? list : [...list, path]
+}
+/**
+ * Alto de la barra de la guía (fija arriba al bajar por la lista): lo que se lleva a la vista con el teclado (o con
+ * scrollIntoView) queda debajo de ella, no tapado.
+ */
+const guideHeight = ref(0)
+let guideObserver: ResizeObserver | null = null
+let guideEl: HTMLElement | null = null
+function observeGuide(el: unknown) {
+  if (el === guideEl) return
+  guideEl = el instanceof HTMLElement ? el : null
+  guideObserver?.disconnect()
+  guideObserver = null
+  if (!(el instanceof HTMLElement)) {
+    guideHeight.value = 0
+    return
+  }
+  guideObserver = new ResizeObserver(() => (guideHeight.value = el.offsetHeight))
+  guideObserver.observe(el)
 }
 async function makeCollage() {
   const list = collagePick.value
@@ -574,7 +594,7 @@ defineExpose({ focusSearch })
       </div>
     </template>
 
-    <div v-else class="computer" :class="{ picking: !!collagePick }" data-testid="library-computer">
+    <div v-else class="computer" :class="{ picking: !!collagePick }" :style="{ scrollPaddingTop: `${guideHeight + 8}px` }" data-testid="library-computer">
       <!-- Haciendo un collage, sin «Elegir del ordenador»: así cabe la guía y se ve la lista. -->
       <div v-if="!collagePick" class="computer-head">
         <button class="btn primary" type="button" data-testid="library-pick-files" @click="tracks.pickFiles(tracks.playheadMs.value)">
@@ -592,8 +612,8 @@ defineExpose({ focusSearch })
           Hacer un collage
         </button>
       </div>
-      <div v-if="collagePick" class="collage-pick card" data-testid="pool-collage-bar" :data-count="collagePick.length" :data-layout="layoutId ?? ''">
-        <span data-testid="pool-collage-text">
+      <div v-if="collagePick" :ref="observeGuide" class="collage-pick card" data-testid="pool-collage-bar" :data-count="collagePick.length" :data-layout="layoutId ?? ''">
+        <span class="collage-text" data-testid="pool-collage-text" :title="`Marca de 2 a 4 vídeos o fotos: cada uno irá en su hueco y en su pista de efectos (${collagePick.length === 1 ? '1 marcado' : `${collagePick.length} marcados`}).`">
           Marca de 2 a 4 vídeos o fotos: cada uno irá en su hueco y en su pista de efectos ({{ collagePick.length === 1 ? '1 marcado' : `${collagePick.length} marcados` }}).
         </span>
         <div v-if="layoutChoices.length" class="collage-layouts" role="radiogroup" aria-label="Cómo se reparten" data-testid="pool-collage-layouts">
@@ -610,7 +630,7 @@ defineExpose({ focusSearch })
             :data-testid="`pool-layout-${l.id}`"
             @click="chosenLayout = l.id"
           >
-            <LayoutIcon :layout-id="l.id" :aspect="frameAspect" :width="48" />
+            <LayoutIcon :layout-id="l.id" :aspect="frameAspect" :width="40" />
             <span v-if="suggested?.layoutId === l.id && layoutChoices.length > 1" class="suggest" data-testid="pool-layout-suggested">Te propongo esta</span>
           </button>
         </div>
@@ -1101,7 +1121,13 @@ defineExpose({ focusSearch })
   justify-content: space-between;
   gap: 8px;
 }
+/* La barra de la guía (distribuciones y «Hacer un collage con estos») se queda a la vista al bajar por la lista. */
 .collage-pick {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm, 0 1px 3px rgb(0 0 0 / 0.12));
   flex: none;
   display: flex;
   flex-wrap: wrap;
@@ -1109,6 +1135,13 @@ defineExpose({ focusSearch })
   gap: 8px;
   padding: 8px 10px;
   font-size: 14px;
+}
+.collage-text {
+  /* Una línea: la barra fija no debe comerse la lista en ventanas bajas (el texto entero, en el título). */
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .collage-layouts {
   display: flex;

@@ -7,14 +7,15 @@ import { tracks } from '../../store'
 </script>
 
 <template>
-  <span class="where muted" data-testid="library-where">«Poner aquí» lo pone donde está la línea: {{ formatClock(tracks.playheadMs.value) }}</span>
+  <span class="where muted" data-testid="library-where" :title="`«Poner aquí» lo pone donde está la línea: ${formatClock(tracks.playheadMs.value)}`">«Poner aquí» lo pone donde está la línea: {{ formatClock(tracks.playheadMs.value) }}</span>
 </template>
 
 <style scoped>
 .where {
   flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 </style>
