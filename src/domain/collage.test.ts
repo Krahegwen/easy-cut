@@ -15,7 +15,7 @@ import {
 import { effectRect, fullFrameBox, shapeContent } from './layout'
 import { addClip, createClip, createProject, normalizeShape, parseProject, PROJECT_VERSION, serializeProject, usedMediaPaths, type Project } from './project'
 import { fakeMedia } from './test-helpers'
-import { createItem, freeTrackName, insertInNewEffectTracks, needsEffectProxy, resolveTracks } from './tracks'
+import { collagePieces, createItem, insertInNewEffectTracks, needsEffectProxy, resolveTracks } from './tracks'
 
 function overlap(a: CellRect, b: CellRect): boolean {
   return a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height
@@ -177,10 +177,17 @@ describe('la guía: cada vídeo en una pista de efectos nueva', () => {
     expect(insertInNewEffectTracks(createProject(), [{ item: piece('i', 'x', 1000), trackId: 't', trackName: 'x' }], 0)).toEqual({ ok: false, reason: 'empty-video' })
   })
 
-  it('nombres de pista sin repetir', () => {
+  it('collagePieces: cada fichero en su hueco, llenándolo, con nombre de pista sin repetir', () => {
+    const files = [fakeMedia({ path: 'C:\\c\\uno.mp4', durationMs: 3000 }), fakeMedia({ path: 'C:\\c\\foto.png', durationMs: 0, isStill: true, hasAudio: false })]
+    let n = 0
     const p = { ...createProject(), tracks: [{ id: 'a', kind: 'effect' as const, name: 'Collage, vídeo 1', muted: false, hidden: false, items: [] }] }
-    expect(freeTrackName(p, 'Collage, vídeo 1')).toBe('Collage, vídeo 1 (2)')
-    expect(freeTrackName(p, 'Collage, vídeo 2')).toBe('Collage, vídeo 2')
+    const pieces = collagePieces(p, 'stacked', files, { width: 1920, height: 1080 }, (prefix) => `${prefix}${++n}`)!
+    expect(pieces.map((x) => x.trackName)).toEqual(['Collage, vídeo 1 (2)', 'Collage, vídeo 2'])
+    expect(pieces[0]!.item).toMatchObject({ name: 'uno', volume: 1, hasAudio: true, still: false, outMs: 3000 })
+    expect(pieces[0]!.item.look).toMatchObject({ mix: 'normal', fit: 'cover', shape: { width: 1, panX: 0, panY: 0 } })
+    expect(pieces[0]!.item.look!.box.y).toBeLessThan(0.25)
+    expect(pieces[1]!.item).toMatchObject({ still: true, volume: 0, durationMs: 4000 })
+    expect(collagePieces(p, 'quadrants', files, { width: 1920, height: 1080 }, () => 'x')).toBeNull()
   })
 })
 

@@ -69,8 +69,7 @@ import {
   type SoundRow,
   type TrackKind,
   bestOrder,
-  cellPieces,
-  freeTrackName,
+  collagePieces,
   insertInNewEffectTracks,
   layoutById,
   MAX_COLLAGE_CELLS,
@@ -690,27 +689,15 @@ export function createTracksStore(editor: EditorStore, library: LibraryStore) {
       return 0
     }
     const order = collageOrder(list, layoutId)
-    const f = outputFrame()
-    const cells = cellPieces(layout, f.width, f.height)
     const p = editor.history.value.present
-    let named = p
-    const pieces = cells.map((cell, k) => {
-      const info = infos[order[k] ?? k]!
-      const item = createItem({
-        id: newId('item'),
-        kind: 'effect',
-        source: { type: 'file', path: info.path },
-        name: displayName(info.path),
-        sourceDurationMs: info.durationMs,
-        still: info.isStill,
-        hasAudio: info.hasAudio,
-        defaults: { volume: info.hasAudio ? 1 : 0, look: { mix: 'normal', fit: 'cover', box: cell.box, shape: { ...cell.shape, panX: 0, panY: 0 } } },
-      })
-      const trackId = newId('track')
-      const trackName = freeTrackName(named, `Collage, vídeo ${k + 1}`)
-      named = { ...named, tracks: [...named.tracks, { id: trackId, kind: 'effect', name: trackName, muted: false, hidden: false, items: [] }] }
-      return { item, trackId, trackName }
-    })
+    const pieces = collagePieces(
+      p,
+      layoutId,
+      order.map((k) => infos[k]!),
+      outputFrame(),
+      (prefix) => newId(prefix),
+    )
+    if (!pieces) return 0
     const res = insertInNewEffectTracks(p, pieces, atMs)
     if (!res.ok) {
       reportInsertFailure(res.reason)

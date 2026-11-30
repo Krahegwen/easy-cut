@@ -5,6 +5,8 @@
 // ItemAnchor en project.ts). Aquí: resolver los tiempos, colocar sin solapes, mover, recortar, partir,
 // duplicar, imanes y lo que hace falta para la vista previa. Todo puro e inmutable, en milisegundos.
 
+import { cellPieces, layoutById } from './collage'
+import { displayName } from './file-name'
 import { copyLook, shiftKeyframes, splitKeyframes } from './keyframes'
 import { effectiveFadeLengths, fadeGainAt, isEasing, type Easing } from './motion'
 import {
@@ -450,11 +452,39 @@ export function insertInNewEffectTracks(
   return { ok: true, project: p, startMs: start }
 }
 
-/** Un nombre de pista que no esté ya («Collage, vídeo 1», y si ya lo hay, «Collage, vídeo 1 (2)»). */
-export function freeTrackName(project: Project, base: string): string {
+/**
+ * Los elementos de un collage hecho con la guía: cada fichero (`files[hueco]`, ya en el orden de los huecos de la
+ * plantilla) como un efecto «Normal» que llena su hueco (`cover`), con su sitio, su tamaño y su forma (con la
+ * rendija fina entre huecos), cada uno para una pista nueva. Los vídeos suenan (volumen 100 %); cada uno dura lo
+ * suyo y una foto, lo de serie. null si la plantilla no es de ese número de ficheros.
+ */
+export function collagePieces(
+  project: Project,
+  layoutId: string,
+  files: readonly Pick<MediaInfo, 'path' | 'durationMs' | 'isStill' | 'hasAudio'>[],
+  frame: { width: number; height: number },
+  newId: (prefix: 'item' | 'track') => string,
+): { item: TrackItem; trackId: string; trackName: string }[] | null {
+  const layout = layoutById(layoutId)
+  if (!layout || layout.count !== files.length) return null
   const names = new Set(project.tracks.map((t) => t.name))
-  if (!names.has(base)) return base
-  for (let n = 2; ; n++) if (!names.has(`${base} (${n})`)) return `${base} (${n})`
+  return cellPieces(layout, frame.width, frame.height).map((cell, k) => {
+    const info = files[k]!
+    const item = createItem({
+      id: newId('item'),
+      kind: 'effect',
+      source: { type: 'file', path: info.path },
+      name: displayName(info.path),
+      sourceDurationMs: info.durationMs,
+      still: info.isStill === true,
+      hasAudio: info.hasAudio,
+      defaults: { volume: info.hasAudio ? 1 : 0, look: { mix: 'normal', fit: 'cover', box: cell.box, shape: { ...cell.shape, panX: 0, panY: 0 } } },
+    })
+    let trackName = `Collage, vídeo ${k + 1}`
+    for (let n = 2; names.has(trackName); n++) trackName = `Collage, vídeo ${k + 1} (${n})`
+    names.add(trackName)
+    return { item, trackId: newId('track'), trackName }
+  })
 }
 
 /**
