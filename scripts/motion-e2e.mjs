@@ -171,7 +171,7 @@ async function visibleKeyHintsAreShortcuts(where) {
 /** La barra del elemento elegido (o la del trozo) va en una sola línea y no se sale. */
 async function barInOneLine(selector, where) {
   const r = await app.evaluate(`const bar = document.querySelector(args.s); if (!bar) return null; const b = bar.getBoundingClientRect();
-    const kids = [...bar.querySelectorAll(':scope > *')].filter((k) => k.getBoundingClientRect().width > 0).map((k) => k.getBoundingClientRect());
+    const kids = [...bar.querySelectorAll(':scope > *')].filter((k) => k.getBoundingClientRect().width > 0 && !k.classList.contains('measure') && !k.classList.contains('sr-only')).map((k) => k.getBoundingClientRect());
     const tops = new Set(kids.map((k) => Math.round(k.top + k.height / 2)));
     return { height: Math.round(b.height), rows: Math.max(...kids.map((k) => k.bottom)) - Math.min(...kids.map((k) => k.top)), overflow: kids.some((k) => k.right > innerWidth + 1 || k.left < -1), centers: [...tops].length }`, { s: selector })
   check(`La barra va en una sola línea y cabe (${where})`, !!r && r.height <= 60 && !r.overflow, JSON.stringify(r))
@@ -326,7 +326,7 @@ try {
     await app.setViewport(w, h)
     await sleep(400)
     await selectItem(soundId)
-    await barInOneLine('[data-testid=item-bar] .item-bar', `sonido elegido, ${w}×${h}`)
+    await barInOneLine('[data-testid=item-bar]', `sonido elegido, ${w}×${h}`)
     await app.click('[data-testid=item-fades]')
     const pop = await app.evaluate('const r = document.querySelector("[data-testid=fades-popover]").getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, iw: innerWidth, ih: innerHeight }')
     check(`El desplegable cabe en la ventana (${w}×${h})`, pop.l >= 0 && pop.t >= 0 && pop.r <= pop.iw && pop.b <= pop.ih, JSON.stringify(pop))
@@ -395,10 +395,8 @@ try {
     await app.click('[data-testid=library-put-pegatina-estrella]')
     await app.waitFor('return window.__easyCut.store.project.value.tracks.flatMap((t) => t.items).some((i) => i.source.assetId === "pegatina-estrella")', { timeoutMs: 20_000, what: 'pegatina puesta' })
     await noErrorDialog('poner la pegatina')
-    for (let i = 0; i < 3 && (await app.evaluate('return !!document.querySelector("[data-testid=library-panel]")')); i++) {
-      await app.key('Escape')
-      await sleep(150)
-    }
+    // La biblioteca se queda a la vista: se cierra el aviso de «Puesto en…».
+    await S('store.hideToast(); return true')
     stId = (await items()).find((i) => i.item.source.assetId === 'pegatina-estrella').id
     const st = (await items()).find((i) => i.id === stId)
     check('Pegatina puesta en la línea (3 s), sin marcas: todo como antes', st.start === 3000 && st.item.look.keyframes.length === 0, `${st.start}–${st.end}`)
@@ -652,14 +650,14 @@ try {
 
     // Elegir «Tu vídeo» en su pista: lo que tiene sentido para él (sin partir, duplicar, mover ni recortar).
     await selectItem(own.id)
-    const bar = await app.evaluate(`const b = document.querySelector('[data-testid=item-bar]'); return { name: b.querySelector('.name').textContent.trim(), corner: !!b.querySelector('[data-testid=item-corner]'), split: !!b.querySelector('[data-testid=item-split]'), dup: !!b.querySelector('[data-testid=item-duplicate]'), handles: document.querySelectorAll('[data-testid=track-item][data-item-id="${own.id}"] [data-testid^=item-handle]').length }`)
-    check('Su barra: «Tu vídeo (trozo 2)», con «A una esquina» y sin partir ni duplicar; su bloque, sin asas', bar.name === 'Tu vídeo (trozo 2)' && bar.corner && !bar.split && !bar.dup && bar.handles === 0, JSON.stringify(bar))
+    const bar = await app.evaluate(`const b = document.querySelector('[data-testid=item-bar]'); return { name: b.querySelector('[data-testid=selection-head]').textContent.trim(), corner: !!b.querySelector('[data-testid=item-corner]'), split: b.querySelector('[data-testid=item-split]')?.disabled !== false, dup: !!b.querySelector('[data-testid=item-duplicate]'), handles: document.querySelectorAll('[data-testid=track-item][data-item-id="${own.id}"] [data-testid^=item-handle]').length }`)
+    check('Su barra: «Tu vídeo (trozo 2)», con «A una esquina», «Partir» desactivado y sin duplicar; su bloque, sin asas', bar.name === 'Tu vídeo (trozo 2)' && bar.corner && bar.split && !bar.dup && bar.handles === 0, JSON.stringify(bar))
     const keys = await app.evaluate('return window.__easyCut.shortcuts().filter((s) => s.enabled).map((s) => s.label)')
     check('Y sus teclas: Q y las marcas sí; P, D, M, E, T y R no', keys.includes('Q') && keys.includes('K') && !keys.includes('P') && !keys.includes('D') && !keys.includes('M') && !keys.includes('R'), keys.join(' '))
     for (const [w, h] of [[1280, 800], [1100, 700]]) {
       await app.setViewport(w, h)
       await sleep(400)
-      await barInOneLine('[data-testid=item-bar] .item-bar', `«Tu vídeo» elegido, ${w}×${h}`)
+      await barInOneLine('[data-testid=item-bar]', `«Tu vídeo» elegido, ${w}×${h}`)
       await visibleKeyHintsAreShortcuts(`«Tu vídeo» elegido, ${w}×${h}`)
       await shot(`motion-10-tu-video-${w}.png`)
     }

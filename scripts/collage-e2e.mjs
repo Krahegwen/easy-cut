@@ -345,7 +345,7 @@ try {
     check('Lo dice, con «Deshacer»', /Collage de 3/.test(toast) && /Deshacer/.test(toast), toast)
     const guideGone = await app.evaluate('return !document.querySelector("[data-testid=pool-collage-bar]") && document.querySelectorAll("[data-testid=pool-as-effect]").length > 0')
     check('La guía se cierra y las tarjetas vuelven a tener sus botones', guideGone)
-    await S('tracks.closeLibrary(); return true')
+    await S('store.hideToast(); return true')
     await app.key('z', { ctrl: true })
     const afterUndo = await S('return [domain.resolveTracks(store.project.value).length, store.project.value.tracks.length]')
     await app.key('y', { ctrl: true })
@@ -380,10 +380,21 @@ try {
     const list = await effects()
     const red = list.find((x) => x.file === 'Rojo con tono.mp4')
     const tall = list.find((x) => x.file === 'Vertical azul.mp4')
+    // Lo de la barra que no cabe va al menú «Más»: se mira en los dos sitios.
+    const barText = async (testid) => {
+      const read = () => app.evaluate(`return document.querySelector('[data-testid=${testid}]')?.textContent.trim() ?? null`)
+      let t = await read()
+      if (t === null && (await app.evaluate('return Number(document.querySelector("[data-testid=bar-more]")?.dataset.count ?? 0)')) > 0) {
+        await app.click('[data-testid=bar-more]')
+        t = await read()
+        await app.key('Escape')
+      }
+      return t
+    }
     await selectItem(red.id)
-    const vol = await app.evaluate('return document.querySelector("[data-testid=item-volume]")?.textContent.trim() ?? null')
+    const vol = await barText('item-volume')
     await selectItem(tall.id)
-    const noVol = await app.evaluate('return !document.querySelector("[data-testid=item-volume]")')
+    const noVol = (await barText('item-volume')) === null
     check('«Volumen» en la barra del rojo (100 %); el vertical no tiene', !!vol && /100\s*%/.test(vol) && noVol, `${vol} · ${noVol}`)
     for (const [w, h] of [[1280, 800], [1100, 700]]) {
       await app.setViewport(w, h)

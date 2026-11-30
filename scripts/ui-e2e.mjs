@@ -436,9 +436,14 @@ try {
   }
   await closeClipEditor()
 
-  // --- Forma
+  // --- Forma (en la barra de arriba, a la izquierda de «Teclas»)
+  {
+    const shapes = await app.evaluate(`const g = document.querySelector('[data-testid=shapes]'); const keys = document.querySelector('[data-testid=keys-button]').getBoundingClientRect();
+      return { group: g?.getAttribute('aria-label'), inTop: !!g?.closest('.topbar'), leftOfKeys: g.getBoundingClientRect().right <= keys.left, buttons: [...g.querySelectorAll('button')].map((b) => [b.getAttribute('aria-label'), b.getAttribute('aria-pressed'), !!b.title]) }`)
+    check('«Forma del vídeo» arriba, a la izquierda de «Teclas»: tres botones con nombre, título y el puesto marcado', shapes.inTop && shapes.leftOfKeys && shapes.buttons.length === 3 && shapes.buttons.every(([l, , t]) => l.startsWith('Forma del vídeo: ') && t) && shapes.buttons.filter(([, p]) => p === 'true').length === 1, JSON.stringify(shapes))
+  }
   await app.click('[data-testid=shape-vertical]')
-  check('Cambiar la forma a vertical', (await S('return store.project.value.aspect')) === '9:16')
+  check('Cambiar la forma a vertical', (await S('return store.project.value.aspect')) === '9:16' && (await app.evaluate('return document.querySelector("[data-testid=shape-vertical]").getAttribute("aria-pressed")')) === 'true')
   await shot('10-forma-vertical.png')
   await app.click('[data-testid=shape-horizontal]')
   check('Volver a horizontal', (await S('return store.project.value.aspect')) === '16:9')
@@ -580,6 +585,28 @@ try {
     await shot(name)
     const l = await layout()
     check(`${w}×${h}: las pistas a todo el ancho, la columna derecha solo hasta ellas, nada se sale`, l.overflow <= 0 && l.tracksFull && l.sideAbove, JSON.stringify(l))
+  }
+  // --- La vista previa sin franjas a los lados: el reproductor se ciñe al marco (o, si el marco es más estrecho que el
+  // mínimo de los controles, el marco va centrado), con las tres formas y a tres tamaños; los controles caben.
+  for (const [w, h] of [[1100, 700], [1280, 800], [2400, 1300]]) {
+    await app.setViewport(w, h)
+    const rows = []
+    let ok = true
+    for (const [aspect, id] of [['16:9', 'horizontal'], ['9:16', 'vertical'], ['1:1', 'cuadrado']]) {
+      await app.click(`[data-testid=shape-${id}]`)
+      await sleep(400)
+      const m = await app.evaluate(`const r = (s) => document.querySelector(s).getBoundingClientRect();
+        const p = r('[data-testid=player]'), f = r('[data-testid=preview-frame]'), lib = r('[data-testid=library-panel]');
+        const ctrls = [...document.querySelectorAll('[data-testid=player] .controls > *')].map((e) => e.getBoundingClientRect());
+        return { pw: Math.round(p.width), fw: Math.round(f.width), left: Math.round(f.left - p.left), right: Math.round(p.right - f.right), lib: Math.round(lib.width), controlsIn: ctrls.every((c) => c.right <= p.right + 0.5 && c.left >= p.left - 0.5) }`)
+      // Ceñido: el reproductor mide el marco más sus márgenes (16 + 16 px) o, en el mínimo, el marco centrado.
+      const fitted = m.pw - m.fw <= 34 || (m.pw <= 621 && Math.abs(m.left - m.right) <= 2)
+      ok = ok && fitted && m.controlsIn && m.lib >= 380
+      rows.push(`${aspect}: reproductor ${m.pw} / marco ${m.fw} (${m.left}+${m.right}), biblioteca ${m.lib}${m.controlsIn ? '' : ', ¡controles fuera!'}`)
+    }
+    check(`${w}×${h}: sin franjas a los lados de la vista previa con las tres formas, los controles caben y la biblioteca se queda el resto`, ok, rows.join(' · '))
+    await shot(`18g-vista-previa-vertical-${w}x${h}.png`)
+    await app.click('[data-testid=shape-horizontal]')
   }
   await app.click('[data-testid=fix-clip]')
   await waitScreen('clip-editor')

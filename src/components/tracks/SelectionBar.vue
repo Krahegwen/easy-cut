@@ -527,7 +527,7 @@ useShortcuts({
     <div class="bar-row" :data-testid="testid">
       <div class="head" :title="head.full" data-testid="selection-head">
         <AppIcon :name="head.icon" :size="22" class="head-icon" :data-icon="head.icon" />
-        <h2 v-if="mode === 'clip' || mode === 'clip-lost' || mode === 'cover-lost'" class="head-text">
+        <h2 v-if="mode === 'clip' || mode === 'clip-lost' || mode === 'cover-lost'" class="head-text" :data-testid="mode === 'cover-lost' ? 'cover-lost-panel' : undefined">
           {{ head.text }}<span v-if="head.extra" class="clip-len" data-testid="clip-panel-duration">{{ head.extra }}</span>
         </h2>
         <span v-else-if="mode === 'box'" class="head-text">
@@ -747,9 +747,11 @@ useShortcuts({
   font-size: 16px;
   white-space: nowrap;
 }
+/* Encendido (repetir, aparecer…): color y fondo, sin cambiar el ancho (los comunes no se mueven). */
 :deep(.bar-btn.selected) {
-  font-weight: 650;
   border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-hover);
 }
 :deep(.bar-btn .txt:empty) {
   display: none;

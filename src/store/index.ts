@@ -6,6 +6,7 @@ import { liveTracks } from '../lib/camera'
 import { describeActiveShortcuts } from '../lib/use-shortcuts'
 import { createUpdater, type UpdaterBackend } from '../lib/updater'
 import { bridge as nativeBridge, isDesktop, type NativeBridge, type PickVideosOptions } from '../native'
+import type { DropPoint, FileDropHandlers } from '../native/bridge'
 import { createTauriUpdaterBackend } from '../native/tauri-updater'
 import { createCacheCleaner } from './cache'
 import { createEditorStore } from './editor'
@@ -16,6 +17,8 @@ import { createTrimStore } from './trim'
 
 /** Rutas que la prueba e2e mete en lugar del diálogo nativo (solo en desarrollo). */
 const devPickQueue: string[][] = []
+/** Quien escucha los ficheros soltados (App.vue): las pruebas e2e simulan soltar con `dropFiles` (solo en desarrollo). */
+const devDropHandlers = new Set<FileDropHandlers>()
 
 const appBridge: NativeBridge = import.meta.env.DEV
   ? {
@@ -23,6 +26,14 @@ const appBridge: NativeBridge = import.meta.env.DEV
       pickVideos(options?: PickVideosOptions) {
         const queued = devPickQueue.shift()
         return queued ? Promise.resolve(queued) : nativeBridge.pickVideos(options)
+      },
+      onFilesDropped(handlers: FileDropHandlers) {
+        devDropHandlers.add(handlers)
+        const off = nativeBridge.onFilesDropped(handlers)
+        return () => {
+          devDropHandlers.delete(handlers)
+          off()
+        }
       },
     }
   : nativeBridge
@@ -75,6 +86,18 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
     /** La próxima vez que la interfaz abra «elegir vídeos», devuelve estas rutas sin diálogo. */
     queuePickedVideos(paths: string[]) {
       devPickQueue.push(paths)
+    },
+    /**
+     * Como si se soltaran esos ficheros del Explorador en `at` (píxeles CSS de la ventana); con `hoverOnly`, solo
+     * como si se pasaran por encima (el aviso de dónde irán). Pasa por lo mismo que Tauri (App.vue).
+     */
+    dropFiles(paths: string[], at: DropPoint, options: { hoverOnly?: boolean } = {}) {
+      for (const h of devDropHandlers) {
+        h.onHover?.(true, at)
+        if (options.hoverOnly) continue
+        h.onHover?.(false)
+        h.onDrop(paths, at)
+      }
     },
     /** Pistas de cámara y micrófono que siguen encendidas (deben ser cero fuera del teleprompter). */
     liveTracks,

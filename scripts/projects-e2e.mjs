@@ -317,7 +317,7 @@ try {
     await app.click('[data-testid=clip-block-2]')
     await app.key('Delete')
     check('Quitado el trozo del vídeo vertical', JSON.stringify(await clipPaths()) === JSON.stringify([media.horizontal]))
-    await app.click('[data-testid=add-sounds-effects]')
+    // La biblioteca está siempre a la derecha de la vista previa.
     await app.waitFor('return !!document.querySelector("[data-testid=library-panel]")')
     await app.click('[data-testid=library-tab-computer]')
     await app.waitFor('return document.querySelectorAll("[data-testid=pool-item]").length === 2', { what: 'lista de lo traído' })
@@ -351,7 +351,7 @@ try {
     const img = (await items()).find((i) => i.kind === 'image')
     check('Una imagen: solo «Encima» (todavía no puede ser un trozo)', !!img && img.effect && !img.clip && !img.sound && img.text.includes('Imagen'), JSON.stringify(img))
     await shot('proj-05-de-mi-ordenador-acciones.png')
-    await app.click('[data-testid=library-close]')
+    await app.click('[data-testid=library-tab-sounds]')
     await waitSaved()
     await goHome()
   }

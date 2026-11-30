@@ -128,9 +128,22 @@ export async function connectToApp(port, { timeoutMs = 120_000, focusEmulation =
     await mouse('mouseReleased', x, y, 0)
   }
 
-  /** Pulsa un elemento como lo haría el ratón (falla si está desactivado). */
+  /**
+   * Pulsa un elemento como lo haría el ratón (falla si está desactivado). Si no está pero la barra de lo elegido
+   * tiene cosas en «Más» (lo que no cabe a ese ancho), abre el menú y lo busca allí.
+   */
   async function click(selector) {
-    const c = await center(selector)
+    let c
+    try {
+      c = await center(selector)
+    } catch (e) {
+      const more = await evaluate(`const b = document.querySelector('[data-testid=bar-more]'); return !!b && Number(b.dataset.count) > 0 && b.getAttribute('aria-expanded') !== 'true'`)
+      if (!more) throw e
+      const m = await center('[data-testid=bar-more]')
+      await clickAt(m.x, m.y)
+      await sleep(120)
+      c = await center(selector)
+    }
     if (c.disabled) throw new Error(`${selector} está desactivado`)
     if (c.covered) throw new Error(`${selector} está tapado por ${c.covered}`)
     await clickAt(c.x, c.y)
