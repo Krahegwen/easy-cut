@@ -4,6 +4,13 @@ Cada versión publicada, de la más nueva a la más antigua. La sección de una 
 
 ## Sin publicar
 
+- **El collage ahora es una ayuda para empezar, no una pieza aparte.** En «De mi ordenador», «Hacer un collage»: marcas de 2 a 4 vídeos o fotos, eliges cómo se reparten (con el reparto que mejor encaja ya elegido, «Te propongo esta») y «Hacer un collage con estos» pone cada uno en su propia pista de efectos, donde está la línea, ya del tamaño y la forma de su hueco. A partir de ahí cada vídeo es un efecto más: lo mueves, lo recortas, le cambias el tamaño, lo haces aparecer o viajar y le subes o bajas el volumen por separado.
+- Entre los huecos queda una raya fina por la que se ve tu vídeo de debajo; y alrededor de un vídeo que se ve «entero», también. Ya no hay raya de color.
+- Cada vídeo del collage dura lo suyo: el más corto se acaba cuando se acaba (antes se quedaba quieto en su última imagen).
+- Los collages que ya tenías se abren convertidos así: cada vídeo en el mismo sitio, con su encuadre, su volumen y su movimiento.
+- Ya no están el botón «Collage» del pie de las pistas, la tecla C ni «Huecos».
+- La casilla «Para el collage» también se marca con el teclado (Tab e Intro).
+
 ## [0.4.0] - 2026-11-26
 
 - **Collage: varios vídeos a la vez.** Con «Collage» (o la tecla C) eliges cuántos vídeos van (2, 3 o 4) y cómo se reparten (uno al lado del otro, uno grande y dos pequeños, cuatro cuadrantes…), cada reparto con su dibujito. El collage se pone donde está la línea como una sola pieza de las pistas: se mueve, se recorta, se parte y se quita entero, y puede aparecer, desaparecer o viajar como cualquier efecto. En «Huecos» pones el vídeo de cada hueco (con «Elegir vídeo», soltándolo encima o pegándolo), los cambias de sitio arrastrando uno sobre otro (o con las flechas), eliges si llena el hueco o se ve entero y mueves lo que se ve dentro. Suenan todos los huecos; cada uno se puede silenciar y tiene su volumen. Un vídeo más corto que el collage se queda quieto en su última imagen. La raya entre huecos puede ser oscura, blanca o ninguna. En «De mi ordenador», «Hacer un collage» con los vídeos que marques elige el reparto que mejor encaja con su forma (un vídeo vertical, en el hueco alto).
