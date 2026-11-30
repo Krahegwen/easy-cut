@@ -420,7 +420,11 @@ try {
     const frame = await app.evaluate('const r = document.querySelector("[data-testid=preview-frame]").getBoundingClientRect(); return { w: r.width, h: r.height }')
     await app.drag({ x: b.x, y: b.y }, { x: b.x - frame.w * 0.5, y: b.y + frame.h * 0.4 }, 12)
     const h = await app.center('[data-testid=box-handle-br]')
+    const stRect = () => app.evaluate(`const b = document.querySelector('[data-testid=track-effect][data-item-id="${stId}"]').getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }`)
+    const tl0 = await stRect()
     await app.drag({ x: h.x, y: h.y }, { x: h.x + 50, y: h.y + 40 }, 10)
+    const tl1 = await stRect()
+    check('Tirar de la esquina de abajo a la derecha (con marcas): la de arriba a la izquierda no se mueve (±1 px) y crece', Math.abs(tl1.l - tl0.l) <= 1 && Math.abs(tl1.t - tl0.t) <= 1 && tl1.r > tl0.r + 10, `${JSON.stringify(tl0)} → ${JSON.stringify(tl1)}`)
     kf = await keyframes()
     check('En otro momento, mover y cambiar el tamaño crea la marca de ese instante', kf.length === 2 && Math.abs(kf[1].atMs - 2400) <= 60 && kf[1].box.x < 0.45 && kf[1].box.y > 0.55 && kf[1].box.scale > 0.25, JSON.stringify(kf.map((k) => [k.atMs, k.box])))
     check('Y la primera marca sigue donde estaba', kf[0].box.x === 0.8, JSON.stringify(kf[0].box))
@@ -665,12 +669,54 @@ try {
     await app.click('[data-testid=item-box]')
     await waitScreen('box-editor')
     const before = (await ownLook(1)).look.keyframes.map((k) => k.box.x)
+    const lookBefore = JSON.stringify((await ownLook(1)).look)
     const bx = await app.center('[data-testid=box-editor]')
     await app.drag({ x: bx.x, y: bx.y }, { x: bx.x - 120, y: bx.y - 60 }, 10)
     const afterDrag = (await ownLook(1)).look
     check('«Tamaño y sitio» de «Tu vídeo»: el recuadro sale en la vista previa y arrastrarlo pone una marca en ese instante', afterDrag.keyframes.length === 5 && afterDrag.keyframes.some((k) => Math.abs(k.atMs - 4500) <= 60 && k.box.x < 0.8), `${before.length} → ${afterDrag.keyframes.length}: ${JSON.stringify(afterDrag.keyframes.map((k) => [k.atMs, Number(k.box.x.toFixed(3))]))}`)
     await shot('motion-10b-tu-video-tamano-y-sitio.png')
-    await app.key('z', { ctrl: true })
+
+    // Esquinas e imanes, con marcas. Rect del vídeo del trozo y del marco (px de pantalla).
+    const ownPx = () =>
+      app.evaluate(`const f = document.querySelector('[data-testid=track-layers]').getBoundingClientRect();
+        const v = [...document.querySelectorAll('[data-testid=player] video.video:not(.cover)')].find((e) => !e.classList.contains('hidden') && e.dataset.clipVideo);
+        const r = v.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, cx: r.left + r.width / 2, cy: r.top + r.height / 2, fl: f.left, ft: f.top, fw: f.width, fh: f.height }`)
+    const guidesNow = () => app.evaluate('return [...document.querySelectorAll("[data-testid=box-guide]")].map((g) => g.dataset.axis + ":" + Math.round(Number(g.dataset.at)))')
+    const markAt = async (ms) => (await ownLook(1)).look.keyframes.find((k) => Math.abs(k.atMs - ms) <= 60)?.box
+    // Tirar de la esquina de arriba a la izquierda: la de abajo a la derecha se queda quieta.
+    {
+      const o0 = await ownPx()
+      const hd = await app.center('[data-testid=box-handle-tl]')
+      await app.drag({ x: hd.x, y: hd.y }, { x: hd.x + 30, y: hd.y + 17 }, 10)
+      const o1 = await ownPx()
+      check('«Tu vídeo» con marcas: tirar de la esquina de arriba a la izquierda deja quieta la de abajo a la derecha (±1 px)', Math.abs(o1.r - o0.r) <= 1 && Math.abs(o1.b - o0.b) <= 1 && o1.l > o0.l + 10, `${JSON.stringify({ r: o0.r, b: o0.b, l: o0.l })} → ${JSON.stringify({ r: o1.r, b: o1.b, l: o1.l })}`)
+    }
+    // Arrastrar hasta 4 px del centro del marco: se pega y queda exactamente centrado, con las guías.
+    {
+      const o = await ownPx()
+      const to = { x: o.fl + o.fw / 2 + 4, y: o.ft + o.fh / 2 - 3 }
+      const release = await app.drag({ x: o.cx, y: o.cy }, to, 10, { hold: true })
+      await sleep(60)
+      const g = await guidesNow()
+      await release()
+      const k = await markAt(4500)
+      check('Arrastrar cerca del centro lo pega: exactamente centrado y con la guía dibujada en los dos ejes', k && k.x === 0.5 && k.y === 0.5 && g.some((s) => s.startsWith('x:')) && g.some((s) => s.startsWith('y:')), `${JSON.stringify(k)} · guías ${g.join(' ')}`)
+      await shot('motion-10c-iman-centro.png')
+    }
+    // Con Alt mantenida, el mismo arrastre de 4 px no se pega ni dibuja guías.
+    {
+      const o = await ownPx()
+      const release = await app.drag({ x: o.cx, y: o.cy }, { x: o.cx + 4, y: o.cy + 3 }, 6, { alt: true, hold: true })
+      await sleep(60)
+      const g = await guidesNow()
+      await release()
+      const k = await markAt(4500)
+      const px = k ? (k.x - 0.5) * o.fw : 0
+      check('Con Alt mantenida no se pega: se queda donde el puntero (4 px del centro) y sin guías', k && Math.abs(px - 4) <= 1.5 && k.y !== 0.5 && g.length === 0, `${JSON.stringify(k)} · ${px.toFixed(2)} px · guías ${g.join(' ')}`)
+    }
+
+    // Deshacer los cuatro arrastres (cada uno, un paso).
+    for (let i = 0; i < 8 && JSON.stringify((await ownLook(1)).look) !== lookBefore; i++) await app.key('z', { ctrl: true })
     await app.key('Escape')
     await app.key('Escape')
 

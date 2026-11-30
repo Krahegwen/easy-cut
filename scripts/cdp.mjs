@@ -117,8 +117,9 @@ export async function connectToApp(port, { timeoutMs = 120_000, focusEmulation =
     return r
   }
 
-  async function mouse(type, x, y, buttons = 0) {
-    await send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 })
+  /** Un evento del ratón; `modifiers` como en CDP (1 Alt, 2 Ctrl, 4 Meta, 8 Mayús). */
+  async function mouse(type, x, y, buttons = 0, modifiers = 0) {
+    await send('Input.dispatchMouseEvent', { type, x, y, modifiers, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 })
   }
 
   async function clickAt(x, y) {
@@ -136,17 +137,26 @@ export async function connectToApp(port, { timeoutMs = 120_000, focusEmulation =
     await sleep(60)
   }
 
-  async function drag(from, to, steps = 12) {
-    await mouse('mouseMoved', from.x, from.y)
-    await mouse('mousePressed', from.x, from.y, 1)
+  /**
+   * Arrastra de `from` a `to` en `steps` pasos. Con `alt`, con Alt mantenida (sin imán). Con `hold`, no suelta: la
+   * función que devuelve suelta el botón (para mirar cómo está a medio arrastre).
+   */
+  async function drag(from, to, steps = 12, { alt = false, hold = false } = {}) {
+    const mods = alt ? 1 : 0
+    await mouse('mouseMoved', from.x, from.y, 0, mods)
+    await mouse('mousePressed', from.x, from.y, 1, mods)
     for (let i = 1; i <= steps; i++) {
       const x = from.x + ((to.x - from.x) * i) / steps
       const y = from.y + ((to.y - from.y) * i) / steps
-      await mouse('mouseMoved', x, y, 1)
+      await mouse('mouseMoved', x, y, 1, mods)
       await sleep(16)
     }
-    await mouse('mouseReleased', to.x, to.y, 0)
-    await sleep(80)
+    const release = async () => {
+      await mouse('mouseReleased', to.x, to.y, 0, mods)
+      await sleep(80)
+    }
+    if (hold) return release
+    await release()
   }
 
   /** Códigos de las teclas especiales (code y código virtual de Windows). */

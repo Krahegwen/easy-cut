@@ -795,10 +795,41 @@ try {
     await app.drag({ x: b.x, y: b.y }, { x: b.x + 120, y: b.y + 60 }, 10)
     const box1 = (await items()).find((i) => i.id === logoItem.id).item.look.box
     check('Arrastrar el recuadro lo mueve', box1.x > box0.x + 0.05 && box1.y > box0.y + 0.05, `${JSON.stringify(box0)} → ${JSON.stringify(box1)}`)
+    const logoPx = () =>
+      app.evaluate(`const f = document.querySelector('[data-testid=track-layers]').getBoundingClientRect();
+        const r = document.querySelector('[data-testid=track-effect][data-item-id="${logoItem.id}"]').getBoundingClientRect();
+        return { l: r.left, t: r.top, r: r.right, b: r.bottom, cx: r.left + r.width / 2, cy: r.top + r.height / 2, fl: f.left, ft: f.top, fw: f.width, fh: f.height }`)
+    const guidesNow = () => app.evaluate('return [...document.querySelectorAll("[data-testid=box-guide]")].map((g) => g.dataset.axis + ":" + Math.round(Number(g.dataset.at)))')
+    const logoBox = async () => (await items()).find((i) => i.id === logoItem.id).item.look.box
     const h = await app.center('[data-testid=box-handle-br]')
+    const p1 = await logoPx()
     await app.drag({ x: h.x, y: h.y }, { x: h.x - 60, y: h.y - 30 }, 10)
-    const box2 = (await items()).find((i) => i.id === logoItem.id).item.look.box
+    const box2 = await logoBox()
+    const p2 = await logoPx()
     check('Tirar de una esquina lo hace más pequeño', box2.scale < box1.scale, `${box1.scale} → ${box2.scale}`)
+    check('…y la esquina contraria (arriba a la izquierda) no se mueve (±1 px)', Math.abs(p2.l - p1.l) <= 1 && Math.abs(p2.t - p1.t) <= 1, `${p1.l.toFixed(1)},${p1.t.toFixed(1)} → ${p2.l.toFixed(1)},${p2.t.toFixed(1)}`)
+    // Imanes: pequeño y fuera del centro, se arrastra hasta 4 px del centro del marco y se pega.
+    await S('tracks.setBoxHere(args.id, { x: 0.3, y: 0.35, scale: 0.3 }); return true', { id: logoItem.id })
+    await sleep(150)
+    {
+      const o = await logoPx()
+      const release = await app.drag({ x: o.cx, y: o.cy }, { x: o.fl + o.fw / 2 - 4, y: o.ft + o.fh / 2 + 3 }, 10, { hold: true })
+      await sleep(60)
+      const g = await guidesNow()
+      await release()
+      const k = await logoBox()
+      check('Cerca del centro del marco se pega: exactamente centrado, con las guías', k.x === 0.5 && k.y === 0.5 && g.some((s) => s.startsWith('x:')) && g.some((s) => s.startsWith('y:')), `${JSON.stringify(k)} · guías ${g.join(' ')}`)
+    }
+    {
+      const o = await logoPx()
+      const release = await app.drag({ x: o.cx, y: o.cy }, { x: o.cx - 4, y: o.cy + 3 }, 6, { alt: true, hold: true })
+      await sleep(60)
+      const g = await guidesNow()
+      await release()
+      const k = await logoBox()
+      const px = (k.x - 0.5) * o.fw
+      check('Con Alt mantenida no se pega (4 px del centro) ni hay guías', Math.abs(px + 4) <= 1.5 && k.y !== 0.5 && g.length === 0, `${JSON.stringify(k)} · ${px.toFixed(2)} px · guías ${g.join(' ')}`)
+    }
     await shot('tracks-06-tamano-y-sitio.png')
     await visibleKeyHintsAreShortcuts('«Tamaño y sitio»')
     await app.click('[data-testid=box-fullscreen]')
