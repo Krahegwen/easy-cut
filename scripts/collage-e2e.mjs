@@ -152,6 +152,13 @@ async function seekTo(ms) {
   await sleep(450)
 }
 
+/** Pulsa un elemento que puede estar fuera de la vista de su lista (la lleva antes a la vista). */
+async function clickIn(selector) {
+  await app.evaluate('document.querySelector(args.s).scrollIntoView({ block: "center" }); return true', { s: selector })
+  await sleep(150)
+  await app.click(selector)
+}
+
 async function selectItem(itemId) {
   const c = await app.center(`[data-testid=track-item][data-item-id="${itemId}"]`)
   await app.clickAt(c.x, c.y)
@@ -160,7 +167,7 @@ async function selectItem(itemId) {
 
 /** «Tab e Intro» sobre un botón: se le da el foco desde el anterior con Tab (como con el teclado) y se pulsa Intro. */
 async function tabEnter(selector) {
-  await app.evaluate(`document.querySelector(args.s).focus(); return true`, { s: selector })
+  await app.evaluate(`const el = document.querySelector(args.s); el.scrollIntoView({ block: 'center' }); el.focus(); return true`, { s: selector })
   await app.key('Tab', { shift: true })
   await app.key('Tab')
   const focused = await app.evaluate('return document.activeElement?.matches(args.s) ?? false', { s: selector })
@@ -275,13 +282,13 @@ try {
 
   // --- La guía: solo las casillas; marcar con el ratón y con Tab e Intro; las distribuciones de 2.
   {
-    await app.click('[data-testid=pool-collage-start]')
+    await clickIn('[data-testid=pool-collage-start]')
     await app.waitFor('return !!document.querySelector("[data-testid=pool-collage-bar]")', { timeoutMs: 3000, what: 'la guía' })
     const cards = await app.evaluate(`return { checks: document.querySelectorAll('[data-testid=pool-collage-check]').length,
       others: document.querySelectorAll('[data-testid=pool-as-clip], [data-testid=pool-as-effect], [data-testid=pool-as-sound], [data-testid=pool-relink]').length }`)
     check('En la guía, las tarjetas solo enseñan su casilla (ni «Trozo», ni «Encima», ni «Sonido»)', cards.checks === 4 && cards.others === 0, JSON.stringify(cards))
     const check1 = (name) => `[data-testid=pool-item][data-path$="${name}"] [data-testid=pool-collage-check]`
-    await app.click(check1('Rojo con tono.mp4'))
+    await clickIn(check1('Rojo con tono.mp4'))
     const viaKeys = await tabEnter(check1('Vertical azul.mp4'))
     const marked = await app.evaluate(`return [...document.querySelectorAll('[data-testid=pool-collage-check][aria-checked=true]')].map((b) => b.closest('[data-testid=pool-item]').dataset.path.split(/[\\\\/]/).pop())`)
     check('Se marca con el ratón y con Tab e Intro', viaKeys && marked.length === 2 && marked.includes('Vertical azul.mp4') && marked.includes('Rojo con tono.mp4'), `${viaKeys} ${marked.join(', ')}`)
@@ -300,11 +307,11 @@ try {
     const now = await app.evaluate('return document.querySelector("[data-testid=pool-collage-bar]").dataset.layout')
     check('Otra distribución se elige con Tab e Intro', keyed && now === 'stacked', `${keyed} ${now}`)
     // Con 4: solo los cuatro cuadrantes. Luego se vuelve a 3.
-    await app.click(check1('Verde con tono.mp4'))
-    await app.click(check1('Gris con voz.mp4'))
+    await clickIn(check1('Verde con tono.mp4'))
+    await clickIn(check1('Gris con voz.mp4'))
     const four = await app.evaluate(`return { ids: [...document.querySelectorAll('[data-testid=pool-collage-layouts] [role=radio]')].map((b) => b.dataset.testid), full: [...document.querySelectorAll('[data-testid=pool-collage-check]:disabled')].length }`)
     check('Con 4: los cuatro cuadrantes, y no se puede marcar más', four.ids.join('|') === 'pool-layout-quadrants', JSON.stringify(four))
-    await app.click(check1('Gris con voz.mp4'))
+    await clickIn(check1('Gris con voz.mp4'))
     const three = await app.evaluate(`return { n: document.querySelectorAll('[data-testid=pool-collage-layouts] [role=radio]').length, chosen: document.querySelector('[data-testid=pool-collage-bar]').dataset.layout }`)
     check('Con 3: las seis, y vuelve a la propuesta (el vertical, en el hueco alto)', three.n === 6 && ['big-left', 'big-right'].includes(three.chosen), JSON.stringify(three))
     await shot('collage-02-guia-tres.png')
@@ -324,7 +331,7 @@ try {
   {
     chosen = await app.evaluate('return document.querySelector("[data-testid=pool-collage-bar]").dataset.layout')
     const before = (await S('return store.project.value.tracks.length'))
-    await app.click('[data-testid=pool-collage-make]')
+    await clickIn('[data-testid=pool-collage-make]')
     await app.waitFor('return window.__easyCut.domain.resolveTracks(window.__easyCut.store.project.value).length === 3', { timeoutMs: 15_000, what: 'el collage puesto' })
     const list = await effects()
     ids = list.map((x) => x.id)

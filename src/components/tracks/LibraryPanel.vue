@@ -519,8 +519,9 @@ function poolThumb(m: MediaEntry): string | null {
       </div>
     </template>
 
-    <div v-else class="computer" data-testid="library-computer">
-      <div class="computer-head">
+    <div v-else class="computer" :class="{ picking: !!collagePick }" data-testid="library-computer">
+      <!-- Haciendo un collage, sin «Elegir del ordenador»: así cabe la guía y se ve la lista. -->
+      <div v-if="!collagePick" class="computer-head">
         <button class="btn primary" type="button" data-testid="library-pick-files" @click="tracks.pickFiles(tracks.playheadMs.value)">
           <AppIcon name="folder" />
           Elegir del ordenador
@@ -538,7 +539,7 @@ function poolThumb(m: MediaEntry): string | null {
       </div>
       <div v-if="collagePick" class="collage-pick card" data-testid="pool-collage-bar" :data-count="collagePick.length" :data-layout="layoutId ?? ''">
         <span data-testid="pool-collage-text">
-          Marca de 2 a 4 vídeos o fotos: van a la vez, cada uno en su hueco, en una pista de efectos para él ({{ collagePick.length === 1 ? '1 marcado' : `${collagePick.length} marcados` }}).
+          Marca de 2 a 4 vídeos o fotos: cada uno irá en su hueco y en su pista de efectos ({{ collagePick.length === 1 ? '1 marcado' : `${collagePick.length} marcados` }}).
         </span>
         <div v-if="layoutChoices.length" class="collage-layouts" role="radiogroup" aria-label="Cómo se reparten" data-testid="pool-collage-layouts">
           <button
@@ -554,7 +555,7 @@ function poolThumb(m: MediaEntry): string | null {
             :data-testid="`pool-layout-${l.id}`"
             @click="chosenLayout = l.id"
           >
-            <LayoutIcon :layout-id="l.id" :aspect="frameAspect" :width="64" />
+            <LayoutIcon :layout-id="l.id" :aspect="frameAspect" :width="48" />
             <span v-if="suggested?.layoutId === l.id && layoutChoices.length > 1" class="suggest" data-testid="pool-layout-suggested">Te propongo esta</span>
           </button>
         </div>
@@ -918,6 +919,14 @@ function poolThumb(m: MediaEntry): string | null {
   padding: 10px 12px 0;
   font-size: 16px;
 }
+.computer.picking {
+  /* Con la guía, el panel entero se desplaza (la lista no tiene un alto propio): todo se alcanza. */
+  overflow-y: auto;
+}
+.computer.picking .pool {
+  flex: none;
+  overflow: visible;
+}
 .computer-head {
   display: flex;
   align-items: center;
@@ -1039,6 +1048,7 @@ function poolThumb(m: MediaEntry): string | null {
   gap: 8px;
 }
 .collage-pick {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
