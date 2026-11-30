@@ -661,7 +661,7 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
         <!-- Pistas de efectos (la de más arriba se ve encima) -->
         <template v-for="(t, i) in effectTracks" :key="t.id">
           <TrackHeader :track="t" :on-top="i === 0 && effectTracks.length > 1" />
-          <div :ref="(el) => setRow(t.id, el)" class="row fx-row" :class="{ off: t.hidden }" :data-track-id="t.id" data-testid="track-row">
+          <div :ref="(el) => setRow(t.id, el)" class="row fx-row" :class="{ off: t.hidden, muted: t.muted && !t.hidden }" :data-track-id="t.id" data-testid="track-row">
             <div
               v-for="r in byTrack.get(t.id) ?? []"
               :key="r.item.id"
@@ -710,7 +710,7 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
 
         <!-- Fila «Vídeo»: los trozos -->
         <TrackHeader main class="video-sticky" />
-        <div ref="clipBlocks" class="row video-row" :class="{ off: project.mainMuted, empty: project.clips.length === 0 }" data-testid="video-row">
+        <div ref="clipBlocks" class="row video-row" :class="{ off: project.mainHidden, muted: project.mainMuted && !project.mainHidden, empty: project.clips.length === 0 }" data-testid="video-row">
           <button
             v-for="(c, i) in project.clips"
             :key="c.id"
@@ -810,7 +810,7 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
         <!-- Pistas de sonido -->
         <template v-for="t in soundTracks" :key="t.id">
           <TrackHeader :track="t" />
-          <div :ref="(el) => setRow(t.id, el)" class="row sound-row" :class="{ off: t.muted }" :data-track-id="t.id" data-testid="track-row">
+          <div :ref="(el) => setRow(t.id, el)" class="row sound-row" :class="{ off: t.hidden, muted: t.muted && !t.hidden }" :data-track-id="t.id" data-testid="track-row">
             <div
               v-for="r in byTrack.get(t.id) ?? []"
               :key="r.item.id"
@@ -974,10 +974,15 @@ defineExpose({ zoomBy, fitAll, canZoomIn, canZoomOut, pxPerSec })
 .row.off {
   background: repeating-linear-gradient(135deg, var(--surface-sunken) 0 8px, var(--surface-2) 8px 16px);
 }
+/* Oculta: desactivada (muy atenuada). Silenciada: solo un poco (lo dice su botón, pulsado). */
 .row.off .item,
 .row.off .clip-block {
   opacity: 0.4;
   filter: grayscale(0.7);
+}
+.row.muted .item,
+.row.muted .clip-block {
+  opacity: 0.85;
 }
 /*
  * La fila «Vídeo» (y su cabecera) nunca se sale de la vista al desplazar hacia abajo con muchas pistas: se

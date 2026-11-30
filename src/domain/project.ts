@@ -262,9 +262,9 @@ export interface Track {
   kind: TrackKind
   /** Nombre editable («Música», «Sonidos», «Efectos»). */
   name: string
-  /** Pista de sonido silenciada. */
+  /** Silenciada: no suena (una de efectos se sigue viendo, sin el sonido de sus vídeos). */
   muted: boolean
-  /** Pista de efectos ocultada. */
+  /** Oculta: fuera del vídeo (ni se ve ni suena; también una de sonido). */
   hidden: boolean
   /** Elementos de la pista, sin solaparse (se ordenan por tiempo al resolverlos). */
   items: TrackItem[]
@@ -304,7 +304,8 @@ export interface MediaEntry {
 /**
  * Versión 8: los efectos pueden tener un recuadro con forma propia (`EffectLook.shape`) y ya no hay elemento
  * collage: cada collage de la 7 pasa a pistas de efectos nuevas, una por hueco con vídeo (ver migrateCollageItem en
- * collage.ts). La 6 (transiciones entre trozos, `Clip.entry`) se migra sin collages. La 5 (aparecer y desaparecer con curva, en trozos, sonidos y
+ * collage.ts). También `mainHidden` (la fila «Vídeo» oculta) y pistas de efectos silenciadas y de sonido ocultas (si
+ * faltan al leer, false). La 6 (transiciones entre trozos, `Clip.entry`) se migra sin collages. La 5 (aparecer y desaparecer con curva, en trozos, sonidos y
  * efectos), la 4 (con `media`, la lista de sus ficheros), la 3 (con `mainMuted` y `tracks`), la 2 (trozos con
  * `picture` y `sourceHasVideo`) y la 1 se migran al leerlas: sin transiciones (corte seco), y lo que tenía
  * «entrada/salida suave» pasa a la curva «Al mismo ritmo» con la misma duración (se ve y se oye igual).
@@ -319,6 +320,8 @@ export interface Project {
   targetDurationMs: number | null
   /** Silencia el sonido de todos los trozos de la fila principal (sin tocar cada uno). */
   mainMuted: boolean
+  /** Oculta la imagen de todos los trozos (negro; lo de las pistas de efectos se sigue viendo y los trozos suenan). */
+  mainHidden: boolean
   /** Pistas de sonidos y efectos. El orden de las de efectos es el de apilado: la primera, encima. */
   tracks: Track[]
   /** Ficheros traídos al proyecto, en el orden en que se trajeron (ver MediaEntry). */
@@ -337,7 +340,7 @@ export const MAX_ZOOM = 4
 // Creación
 
 export function createProject(aspect: AspectRatio = '16:9'): Project {
-  return { version: PROJECT_VERSION, aspect, clips: [], targetDurationMs: null, mainMuted: false, tracks: [], media: [] }
+  return { version: PROJECT_VERSION, aspect, clips: [], targetDurationMs: null, mainMuted: false, mainHidden: false, tracks: [], media: [] }
 }
 
 export type IdFactory = () => string
@@ -1349,6 +1352,7 @@ export function serializeProject(project: Project, meta: { name?: string } = {})
       clips: project.clips,
       targetDurationMs: project.targetDurationMs,
       mainMuted: project.mainMuted,
+      mainHidden: project.mainHidden,
       tracks: project.tracks,
       media: project.media,
     },
@@ -1399,13 +1403,13 @@ export function parseProject(json: string): Project {
   const clips = parsedClips.map((c) => c.clip)
   const target = typeof p.targetDurationMs === 'number' && p.targetDurationMs > 0 ? Math.round(p.targetDurationMs) : null
   // Migración 1/2 → 3: sin pistas y con el sonido de la fila principal puesto.
-  const parsedTracks = version < 3 || !Array.isArray(p.tracks) ? [] : parseTracks(p.tracks, LEGACY_ASPECT_VALUES[aspect])
+  const parsedTracks = version < 3 || !Array.isArray(p.tracks) ? [] : parseTracks(p.tracks, LEGACY_ASPECT_VALUES[aspect], version)
   // «El vídeo de este trozo» solo vale pegado a un trozo que existe y que tiene imagen, y uno por trozo.
   const tracks = keepValidClipVideos(parsedTracks, clips)
   // Migración 1/2/3 → 4: la lista de ficheros sale de lo que usa el proyecto (sin medir: se mide al abrirlo).
   // En la 4, la guardada, y lo que falte en ella (un fichero a mano en el JSON) se añade igual.
   const media = version >= 4 && Array.isArray(p.media) ? parseMediaPool(p.media) : []
-  let project: Project = { version: PROJECT_VERSION, aspect, clips, targetDurationMs: target, mainMuted: version >= 3 && p.mainMuted === true, tracks, media }
+  let project: Project = { version: PROJECT_VERSION, aspect, clips, targetDurationMs: target, mainMuted: version >= 3 && p.mainMuted === true, mainHidden: p.mainHidden === true, tracks, media }
   // Migración 4 → 5: la esquina de cada trozo pasa a las pistas, con el mismo sitio y tamaño.
   const insets = parsedClips.flatMap((c) => (c.inset ? [{ clipId: c.clip.id, inset: c.inset }] : []))
   if (insets.length) project = migrateInsets(project, insets)
@@ -1588,7 +1592,7 @@ function normalizeKeyframes(raw: unknown): BoxKeyframe[] {
  * Elementos de las pistas guardadas. Lo que no se entienda se descarta (el elemento o la pista entera),
  * nunca el proyecto: las pistas son un añadido sobre los trozos.
  */
-function parseTracks(raw: unknown[], frameAspect: number): Track[] {
+function parseTracks(raw: unknown[], frameAspect: number, version: number = PROJECT_VERSION): Track[] {
   const tracks: Track[] = []
   const ids = new Set(raw.flatMap((t) => (isObject(t) && typeof t.id === 'string' ? [t.id] : [])))
   for (const t of raw) {
@@ -1608,18 +1612,20 @@ function parseTracks(raw: unknown[], frameAspect: number): Track[] {
       }
       items.push(...parseTrackItem(i, kind))
     }
-    const hidden = kind === 'effect' && t.hidden === true
+    // Hasta la 7, solo se silenciaban las de sonido y solo se ocultaban las de efectos (lo otro no contaba).
+    const hidden = t.hidden === true && (version >= 8 || kind === 'effect')
+    const muted = t.muted === true && (version >= 8 || kind === 'sound')
     const name = typeof t.name === 'string' && t.name.trim() !== '' ? t.name.slice(0, 40) : kind === 'sound' ? 'Sonidos' : 'Efectos'
     lanes.forEach((laneItems, k) => {
       if (laneItems.length === 0) return
       let id = `${t.id}-collage-${k + 1}`
       for (let n = 2; ids.has(id); n++) id = `${t.id}-collage-${k + 1}-${n}`
       ids.add(id)
-      tracks.push({ id, kind: 'effect', name: `Collage, vídeo ${k + 1}`, muted: false, hidden, items: laneItems })
+      tracks.push({ id, kind: 'effect', name: `Collage, vídeo ${k + 1}`, muted, hidden, items: laneItems })
     })
     // La pista que solo tenía collages ya no hace falta.
     if (hadCollage && items.length === 0) continue
-    tracks.push({ id: t.id, kind, name, muted: kind === 'sound' && t.muted === true, hidden, items })
+    tracks.push({ id: t.id, kind, name, muted, hidden, items })
   }
   return tracks
 }

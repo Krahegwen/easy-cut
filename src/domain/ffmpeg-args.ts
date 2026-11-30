@@ -438,6 +438,8 @@ export interface PlannedItem {
   startMs: number
   /** Lo que dura dentro del vídeo (lo que sobresale del final se corta). */
   lengthMs: number
+  /** De una pista de efectos silenciada: se ve, pero no suena. */
+  silent?: true
 }
 
 /**
@@ -469,7 +471,7 @@ export function planTrackItems(
     const path = itemPath(r.item)
     if (!path) continue
     const media = lookup(mediaByPath, path)
-    planned.push({ item: r.item, kind: r.track.kind, path, media, startMs: r.startMs, lengthMs: r.shownEndMs - r.startMs })
+    planned.push({ item: r.item, kind: r.track.kind, path, media, startMs: r.startMs, lengthMs: r.shownEndMs - r.startMs, ...(r.track.muted ? { silent: true as const } : {}) })
   }
   return planned
 }
@@ -481,7 +483,7 @@ function defaultItemPath(item: TrackItem): string | null {
 
 /** ¿Este elemento suena? Los sonidos con volumen y los efectos que traen sonido y se les ha subido. */
 function itemSounds(p: PlannedItem): boolean {
-  return p.item.volume > 0 && p.media.hasAudio && !p.item.still
+  return !p.silent && p.item.volume > 0 && p.media.hasAudio && !p.item.still
 }
 
 /** ¿Se repite el fichero entero? Entonces basta -stream_loop (no hay que guardar la vuelta en memoria). */
@@ -1104,13 +1106,16 @@ export function buildExportCommand(
   const totalSamples = samplesOf.reduce((a, b) => a + b, 0) - sampleJoins.reduce((a, j) => a + (j?.overlap ?? 0), 0)
 
   const [vLabel, aLabel] = withTracks ? ['vmain', 'amain'] : ['vout', 'aout']
+  // Con la fila «Vídeo» oculta, la imagen de los trozos se tapa de negro (suenan igual; los efectos van encima).
+  const vJoined = project.mainHidden ? 'vhidden' : vLabel
   if (frameJoins.every((j) => !j || j.overlap === 0)) {
     // Sin solapes, el concat de siempre (imagen y sonido de cada trozo a la vez).
-    chains.push(`${project.clips.map((_, i) => `[v${i}][a${i}]`).join('')}concat=n=${project.clips.length}:v=1:a=1[${vLabel}][${aLabel}]`)
+    chains.push(`${project.clips.map((_, i) => `[v${i}][a${i}]`).join('')}concat=n=${project.clips.length}:v=1:a=1[${vJoined}][${aLabel}]`)
   } else {
-    chains.push(...videoJoinChains(framesOf, frameJoins, spec, vLabel))
+    chains.push(...videoJoinChains(framesOf, frameJoins, spec, vJoined))
     chains.push(...audioJoinChains(samplesOf, sampleJoins, aLabel))
   }
+  if (project.mainHidden) chains.push(`[${vJoined}]drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill[${vLabel}]`)
   if (withTracks) {
     chains.push(...effectLayerChains(planned, project, inputs, spec, totalFrames, 'vout'))
     chains.push(...mixChains(planned, inputs, totalSamples, 'aout'))

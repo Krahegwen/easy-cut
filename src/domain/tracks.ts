@@ -110,9 +110,22 @@ export function resolveTracks(project: Project, timing: ProjectTiming = projectT
   return project.tracks.flatMap((t) => resolveTrack(project, t.id, timing))
 }
 
-/** Lo que se ve o se oye de verdad: sin pistas silenciadas u ocultas y sin lo que cae fuera del vídeo. */
+/**
+ * ¿La pista cuenta en el vídeo? Una oculta, nunca (tampoco una de sonido: ni suena); una de sonido silenciada,
+ * tampoco. Una de efectos silenciada sí (se ve, sin el sonido de sus vídeos: ver trackSilenced).
+ */
+export function trackInVideo(track: Pick<Track, 'kind' | 'muted' | 'hidden'>): boolean {
+  return !track.hidden && !(track.kind === 'sound' && track.muted)
+}
+
+/** ¿Lo de esta pista no suena? (silenciada u oculta). */
+export function trackSilenced(track: Pick<Track, 'muted' | 'hidden'>): boolean {
+  return track.muted || track.hidden
+}
+
+/** Lo que se ve o se oye de verdad: sin pistas ocultas ni de sonido silenciadas y sin lo que cae fuera del vídeo. */
 export function audibleOrVisible(resolved: readonly ResolvedItem[]): ResolvedItem[] {
-  return resolved.filter((r) => r.shownEndMs - r.startMs > 0 && !(r.track.kind === 'sound' ? r.track.muted : r.track.hidden))
+  return resolved.filter((r) => r.shownEndMs - r.startMs > 0 && trackInVideo(r.track))
 }
 
 /** Instante del original que suena o se ve a los `localMs` ms del principio del elemento. */
@@ -188,12 +201,14 @@ function updateTrack(project: Project, trackId: string, fn: (t: Track) => Track)
   return { ...project, tracks }
 }
 
+/** «Silenciar»: una de sonido no suena; una de efectos se sigue viendo, pero sus vídeos no suenan. */
 export function setTrackMuted(project: Project, trackId: string, muted: boolean): Project {
-  return updateTrack(project, trackId, (t) => (t.kind !== 'sound' || t.muted === muted ? t : { ...t, muted }))
+  return updateTrack(project, trackId, (t) => (t.muted === muted ? t : { ...t, muted }))
 }
 
+/** «Ocultar»: la pista queda fuera del vídeo (ni se ve ni suena; también una de sonido). */
 export function setTrackHidden(project: Project, trackId: string, hidden: boolean): Project {
-  return updateTrack(project, trackId, (t) => (t.kind !== 'effect' || t.hidden === hidden ? t : { ...t, hidden }))
+  return updateTrack(project, trackId, (t) => (t.hidden === hidden ? t : { ...t, hidden }))
 }
 
 /** Nombre nuevo (sin espacios a los lados, hasta 40 letras; vacío no vale). */
@@ -208,6 +223,11 @@ export function setMainMuted(project: Project, mainMuted: boolean): Project {
   return project.mainMuted === mainMuted ? project : { ...project, mainMuted }
 }
 
+/** Oculta (o no) la imagen de todos los trozos de la fila principal: se ve negro, siguen sonando. */
+export function setMainHidden(project: Project, mainHidden: boolean): Project {
+  return project.mainHidden === mainHidden ? project : { ...project, mainHidden }
+}
+
 /** Lo que suena por su cuenta: la fila «Vídeo» (`'main'`) o una pista de sonido (su id). */
 export type SoundRow = 'main' | string
 
@@ -215,22 +235,24 @@ function soundRowMuted(project: Project, row: SoundRow): boolean {
   return row === 'main' ? project.mainMuted : project.tracks.find((t) => t.id === row)?.muted ?? true
 }
 
-/** ¿Solo se oye esta fila? (ella suena y las demás de sonido, que las hay, están silenciadas). */
+/**
+ * ¿Solo se oye esta fila? (ella suena y las demás que pueden sonar —la fila «Vídeo», las de sonido y las de
+ * efectos—, que las hay, están silenciadas).
+ */
 export function isSoloSound(project: Project, row: SoundRow): boolean {
-  const others: SoundRow[] = ['main', ...tracksOfKind(project, 'sound').map((t) => t.id)].filter((r) => r !== row)
+  const others: SoundRow[] = ['main', ...project.tracks.map((t) => t.id)].filter((r) => r !== row)
   return others.length > 0 && !soundRowMuted(project, row) && others.every((r) => soundRowMuted(project, r))
 }
 
 /**
- * «Escuchar solo esta»: la fila suena y las demás de sonido (la fila «Vídeo» incluida) se silencian, en un
- * solo cambio. Si ya era la única que sonaba, vuelven a sonar todas.
+ * «Escuchar solo esta»: la fila suena y las demás (la fila «Vídeo», las de sonido y las de efectos, cuyos vídeos
+ * también suenan) se silencian, en un solo cambio. Si ya era la única que sonaba, vuelven a sonar todas.
  */
 export function toggleSoloSound(project: Project, row: SoundRow): Project {
   if (row !== 'main' && !project.tracks.some((t) => t.id === row && t.kind === 'sound')) return project
   const all = !isSoloSound(project, row)
   const mainMuted = all ? row !== 'main' : false
   const tracks = project.tracks.map((t) => {
-    if (t.kind !== 'sound') return t
     const muted = all ? t.id !== row : false
     return t.muted === muted ? t : { ...t, muted }
   })

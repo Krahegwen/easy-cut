@@ -235,7 +235,8 @@ function syncOne(r: ResolvedItem, exact: boolean) {
     el.defaultPlaybackRate = rate
     el.playbackRate = rate
   }
-  const sounding = r.track.kind === 'sound' || (r.item.volume > 0 && r.item.hasAudio)
+  // Una pista de efectos silenciada se ve, pero sus vídeos no suenan.
+  const sounding = !r.track.muted && (r.track.kind === 'sound' || (r.item.volume > 0 && r.item.hasAudio))
   // El navegador no pasa de 1: lo que esté por encima del 100 % solo se oye más fuerte al guardar.
   el.volume = sounding && active ? Math.min(1, Math.max(0, r.item.volume * itemFadeAt(r.item, local, length))) : 0
   el.muted = !sounding

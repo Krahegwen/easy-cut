@@ -4,6 +4,7 @@
 // intento y por qué falló) para el registro de guardados (domain/save-log.ts).
 
 import {
+  trackInVideo,
   availableEncoderList,
   baseName,
   buildExportCommand,
@@ -124,7 +125,7 @@ export function startExport(bridge: NativeBridge, request: ExportRequest): Expor
     const itemPath = request.itemPath ?? ((i: TrackItem) => (i.source.type === 'file' ? i.source.path : null))
     // «El vídeo de este trozo» no es un fichero aparte: es el original de su trozo, que ya se comprueba.
     const trackPaths = project.tracks
-      .filter((t) => !(t.kind === 'sound' ? t.muted : t.hidden))
+      .filter(trackInVideo)
       .flatMap((t) => t.items)
       .filter((i) => i.source.type !== 'clip')
       .map((i) => itemPath(i))

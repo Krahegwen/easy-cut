@@ -42,6 +42,7 @@ import {
   setItemRepeat,
   setItemVolume,
   setMainMuted,
+  setMainHidden,
   setTrackHidden,
   setTrackMuted,
   snapMove,
@@ -220,8 +221,12 @@ describe('pistas', () => {
     expect(p.tracks.find((t) => t.id === 'e1')!.hidden).toBe(true)
     expect(p.tracks.find((t) => t.id === 's2')!.muted).toBe(true)
     // Silenciar una de efectos u ocultar una de sonido no hace nada.
-    expect(setTrackMuted(p, 'e1', true)).toBe(p)
-    expect(setTrackHidden(p, 's1', true)).toBe(p)
+    // Las de efectos también se silencian (no suenan sus vídeos) y las de sonido también se ocultan (fuera del vídeo).
+    expect(setTrackMuted(p, 'e1', true).tracks.find((t) => t.id === 'e1')!.muted).toBe(true)
+    expect(setTrackHidden(p, 's1', true).tracks.find((t) => t.id === 's1')!.hidden).toBe(true)
+    expect(setTrackHidden(p, 'e1', true)).toBe(p)
+    expect(setMainHidden(p, true).mainHidden).toBe(true)
+    expect(setMainHidden(p, false)).toBe(p)
     expect(removeTrack(p, 's2').tracks.some((t) => t.id === 's2')).toBe(false)
     expect(setMainMuted(p, true).mainMuted).toBe(true)
     expect(setMainMuted(p, false)).toBe(p)
@@ -257,13 +262,14 @@ describe('escuchar una sola fila', () => {
     const solo = toggleSoloSound(p, 's1')
     expect(isSoloSound(solo, 's1')).toBe(true)
     // Orden de las pistas: e1 (los efectos, encima), s1, s2.
-    expect([solo.mainMuted, ...solo.tracks.map((t) => t.muted)]).toEqual([true, false, false, true])
+    // También se callan las de efectos (sus vídeos suenan).
+    expect([solo.mainMuted, ...solo.tracks.map((t) => t.muted)]).toEqual([true, true, false, true])
     // Otra vez: todo suena (también lo que estaba silenciado antes).
     const back = toggleSoloSound(setTrackMuted(solo, 's2', true), 's1')
     expect([back.mainMuted, ...back.tracks.map((t) => t.muted)]).toEqual([false, false, false, false])
     // La fila «Vídeo» también vale; una de efectos no.
     const main = toggleSoloSound(p, 'main')
-    expect([main.mainMuted, ...main.tracks.filter((t) => t.kind === 'sound').map((t) => t.muted)]).toEqual([false, true, true])
+    expect([main.mainMuted, ...main.tracks.map((t) => t.muted)]).toEqual([false, true, true, true])
     expect(isSoloSound(main, 'main')).toBe(true)
     expect(toggleSoloSound(p, 'e1')).toBe(p)
     // Si estaba silenciada, «solo esta» la hace sonar.

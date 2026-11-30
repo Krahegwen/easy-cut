@@ -50,6 +50,7 @@ import {
   setItemRepeat,
   setItemVolume,
   setMainMuted as setMainMutedInProject,
+  setMainHidden as setMainHiddenInProject,
   setTrackHidden as setTrackHiddenInProject,
   setTrackMuted as setTrackMutedInProject,
   splitClip,
@@ -537,6 +538,11 @@ export function createTracksStore(editor: EditorStore, library: LibraryStore) {
     editor.apply((p) => setMainMutedInProject(p, muted))
   }
 
+  /** «Ocultar» la fila «Vídeo»: no se ve la imagen de los trozos (se siguen oyendo). */
+  function setMainHidden(hidden: boolean) {
+    editor.apply((p) => setMainHiddenInProject(p, hidden))
+  }
+
   function renameTrack(trackId: string, name: string) {
     editor.apply((p) => renameTrackInProject(p, trackId, name))
   }
@@ -789,6 +795,7 @@ export function createTracksStore(editor: EditorStore, library: LibraryStore) {
     setTrackMuted,
     setTrackHidden,
     setMainMuted,
+    setMainHidden,
     renameTrack,
     removeTrack,
     addTrack,

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildExportCommand, buildSoundExportCommand, effectRegions, MIX_LIMIT, planTrackItems } from './ffmpeg-args'
 import { addClip, createClip, createProject, type MediaInfo, type Project, type TrackItem } from './project'
 import { fakeAudio, fakeMedia } from './test-helpers'
-import { createItem, insertItem, projectTiming, setItemFade, setItemRepeat, setItemVolume, setMainMuted, setTrackHidden, setTrackMuted, type NewItem } from './tracks'
+import { createItem, insertItem, projectTiming, setItemFade, setItemRepeat, setItemVolume, setMainHidden, setMainMuted, setTrackHidden, setTrackMuted, toggleSoloSound, type NewItem } from './tracks'
 
 const hd = fakeMedia({ path: 'C:\\v\\a.mp4', durationMs: 10_000 })
 const hd2 = fakeMedia({ path: 'C:\\v\\b.mp4', durationMs: 10_000 })
@@ -72,6 +72,48 @@ describe('guardar con pistas de sonido', () => {
     const muted = buildExportCommand(setMainMuted(twoClips(), true), media, 'whatsapp', 'libx264', 'o.mp4').filterComplex
     expect(muted.match(/anullsrc/g)).toHaveLength(2)
     expect(muted).not.toContain('[0:a:0]')
+  })
+
+  it('una pista de sonido oculta queda fuera (no suena), también en «Solo el sonido»', () => {
+    let p = put(twoClips(), item('m', 'sound', music), 'sound', 0, 'mus')
+    p = put(p, item('d', 'sound', ding), 'sound', 2000, 'otra')
+    p = setTrackHidden(p, 'mus', true)
+    const cmd = buildExportCommand(p, media, 'whatsapp', 'libx264', 'o.mp4')
+    expect(cmd.filterComplex).toContain('amix=inputs=2')
+    expect(cmd.args).not.toContain(music.path)
+    expect(buildSoundExportCommand(p, media, 'o.m4a').args).not.toContain(music.path)
+  })
+
+  it('una pista de efectos silenciada se ve pero sus vídeos no suenan (también en «Solo el sonido»)', () => {
+    const talk = fakeMedia({ path: 'C:\\fx\\charla.mp4', durationMs: 6000, hasAudio: true })
+    const m = { ...media, [talk.path]: talk }
+    const p = put(twoClips(), item('t', 'effect', talk, { defaults: { volume: 1 } }), 'effect', 1000, 'e1')
+    const loud = buildExportCommand(p, m, 'whatsapp', 'libx264', 'o.mp4').filterComplex
+    expect(loud).toContain('amix=inputs=2')
+    const quiet = setTrackMuted(p, 'e1', true)
+    const cmd = buildExportCommand(quiet, m, 'whatsapp', 'libx264', 'o.mp4')
+    expect(cmd.filterComplex).not.toContain('amix')
+    expect(cmd.filterComplex).toContain('overlay=')
+    expect(cmd.args).toContain(talk.path)
+    const sound = buildSoundExportCommand(quiet, m, 'o.m4a')
+    expect(sound.args).not.toContain(talk.path)
+    // «Escuchar solo esta» en una pista de sonido calla también la de efectos.
+    const solo = toggleSoloSound(put(p, item('d', 'sound', ding), 'sound', 0, 's1'), 's1')
+    expect(solo.tracks.find((t) => t.id === 'e1')!.muted).toBe(true)
+    expect(buildExportCommand(solo, m, 'whatsapp', 'libx264', 'o.mp4').filterComplex).toContain('amix=inputs=2')
+  })
+
+  it('con la fila «Vídeo» oculta, la imagen de los trozos sale negra (suenan; los efectos van encima)', () => {
+    const plain = buildExportCommand(twoClips(), media, 'whatsapp', 'libx264', 'o.mp4').filterComplex
+    expect(plain).not.toContain('drawbox')
+    const hidden = buildExportCommand(setMainHidden(twoClips(), true), media, 'whatsapp', 'libx264', 'o.mp4').filterComplex
+    expect(hidden).toContain('concat=n=2:v=1:a=1[vhidden][aout]')
+    expect(hidden).toContain('[vhidden]drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill[vout]')
+    expect(hidden).toContain('[0:a:0]')
+    const withFx = buildExportCommand(setMainHidden(put(twoClips(), item('s', 'effect', sparks), 'effect', 0, 'e'), true), media, 'whatsapp', 'libx264', 'o.mp4').filterComplex
+    expect(withFx).toContain('[vhidden]drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill[vmain]')
+    // «Solo el sonido» no cambia.
+    expect(buildSoundExportCommand(setMainHidden(twoClips(), true), media, 'o.m4a').filterComplex).toBe(buildSoundExportCommand(twoClips(), media, 'o.m4a').filterComplex)
   })
 
   it('lo que sobresale del final se corta; lo que cae fuera no se pone', () => {

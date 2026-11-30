@@ -372,6 +372,20 @@ describe('serialización', () => {
     expect(parseProject(json)).toEqual(syncMediaPool(p))
   })
 
+  it('la fila «Vídeo» oculta y las pistas silenciadas u ocultas de cualquier tipo (versión 8; si falta, false)', () => {
+    const track = (id: string, kind: 'sound' | 'effect') => ({ id, kind, name: id, muted: true, hidden: true, items: [] })
+    const file = (version: number, extra: object) => JSON.stringify({ app: 'easy-cut', version, project: { aspect: '16:9', clips: [], mainMuted: false, tracks: [track('s', 'sound'), track('e', 'effect')], media: [], ...extra } })
+    const v8 = parseProject(file(8, { mainHidden: true }))
+    expect(v8.mainHidden).toBe(true)
+    expect(v8.tracks.map((t) => [t.muted, t.hidden])).toEqual([[true, true], [true, true]])
+    expect(parseProject(serializeProject(v8))).toEqual(v8)
+    // Sin el campo (un vídeo de antes), no se oculta nada.
+    expect(parseProject(file(8, {})).mainHidden).toBe(false)
+    // Hasta la 7, una de sonido no se ocultaba ni una de efectos se silenciaba.
+    const v7 = parseProject(file(7, { mainHidden: true }))
+    expect(v7.tracks.map((t) => [t.muted, t.hidden])).toEqual([[true, false], [false, true]])
+  })
+
   it('rechaza ficheros que no son proyectos o son de una versión futura', () => {
     expect(() => parseProject('no es json')).toThrow(ProjectFormatError)
     expect(() => parseProject('{"app":"otra"}')).toThrow(/no es un proyecto/)

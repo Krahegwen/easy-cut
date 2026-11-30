@@ -1130,6 +1130,7 @@ defineExpose({
     :data-cover-ms="coverActualMs ?? ''"
     :data-cover-expected-ms="coverExpectedMs ?? ''"
     :data-main-muted="tracks && project.mainMuted ? '1' : '0'"
+    :data-main-hidden="tracks && project.mainHidden ? '1' : '0'"
     :data-clip-fade="clipFade.toFixed(3)"
     :data-join-progress="joinNow ? joinNow.style.progress.toFixed(3) : ''"
     :data-join-kind="joinNow ? joinNow.join.join.kind : ''"
@@ -1139,7 +1140,7 @@ defineExpose({
     <div ref="stage" class="stage">
       <div
         class="frame"
-        :class="{ pannable }"
+        :class="{ pannable, 'main-hidden': tracks && project.mainHidden }"
         :style="{ width: `${frame.width}px`, height: `${frame.height}px` }"
         data-testid="preview-frame"
         @pointerdown="panDown"
@@ -1393,6 +1394,10 @@ defineExpose({
   z-index: 4;
   inset: 0;
   pointer-events: none;
+}
+/* La fila «Vídeo» oculta: la imagen de los trozos no se ve (negro; siguen sonando). Lo de las pistas, sí. */
+.frame.main-hidden .clip-layer > * {
+  visibility: hidden;
 }
 .video.inset {
   /* Encima, como al guardar: sin sombra (el fichero no la lleva). */
