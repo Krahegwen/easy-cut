@@ -162,11 +162,16 @@ pub fn library_status(app: AppHandle, entries: Vec<LibraryEntry>) -> Result<Vec<
         .collect())
 }
 
-fn client() -> Result<reqwest::Client, String> {
-    // reqwest con rustls sin proveedor (el mismo que usa el actualizador): se instala ring si no hay ninguno.
+/// Instala aws-lc-rs como proveedor criptográfico de rustls del proceso si aún no hay ninguno. Es el único
+/// proveedor compilado y reqwest ya lo usaría solo; se deja explícito para que no dependa de eso.
+pub fn install_crypto_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     }
+}
+
+fn client() -> Result<reqwest::Client, String> {
+    install_crypto_provider();
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
@@ -435,5 +440,87 @@ mod tests {
         assert!(!is_sha256(&"A".repeat(64)));
         assert!(!is_sha256("abc"));
         assert_eq!(cache_file_name("confeti.mp4", &sha), "aaaaaaaaaaaaaaaa-confeti.mp4");
+    }
+
+    /// El proveedor TLS del proceso propone primero el intercambio de claves híbrido poscuántico (si se quita la
+    /// feature «prefer-post-quantum» de rustls, pasa al último y los servidores eligen X25519). Sin red.
+    #[test]
+    fn tls_offers_post_quantum_group_first() {
+        super::install_crypto_provider();
+        let provider = rustls::crypto::CryptoProvider::get_default().expect("proveedor instalado");
+        let groups: Vec<_> = provider.kx_groups.iter().map(|g| g.name()).collect();
+        assert_eq!(groups.first(), Some(&rustls::NamedGroup::X25519MLKEM768), "{groups:?}");
+    }
+
+    /// Hace el handshake de verdad con los hosts de la biblioteca y del actualizador y con Cloudflare, y dice el
+    /// grupo negociado. reqwest no deja leerlo, así que va con rustls directo, con el mismo proveedor del
+    /// proceso que instala la app y el verificador del sistema, como reqwest. Para cada host prueba además un
+    /// saludo que SOLO ofrece el híbrido: si falla, es que el servidor no lo admite (no es cosa de la app).
+    /// Necesita red: `cargo test tls_negotiates -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "necesita red"]
+    fn tls_negotiates_post_quantum_group() {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+        use std::sync::Arc;
+
+        use rustls::crypto::{aws_lc_rs, CryptoProvider};
+        use rustls::{ClientConfig, ClientConnection, NamedGroup, StreamOwned};
+        use rustls_platform_verifier::{BuilderVerifierExt, ConfigVerifierExt};
+
+        fn handshake(config: &Arc<ClientConfig>, host: &str) -> Result<Option<NamedGroup>, String> {
+            let conn = ClientConnection::new(config.clone(), host.to_string().try_into().unwrap()).unwrap();
+            let sock = TcpStream::connect((host, 443)).map_err(|e| e.to_string())?;
+            let mut tls = StreamOwned::new(conn, sock);
+            // Una petición mínima fuerza el handshake completo.
+            write!(tls, "HEAD / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").map_err(|e| e.to_string())?;
+            let mut first = [0u8; 1];
+            tls.read_exact(&mut first).map_err(|e| e.to_string())?;
+            Ok(tls.conn.negotiated_key_exchange_group().map(|g| g.name()))
+        }
+
+        super::install_crypto_provider();
+        let app = Arc::new(ClientConfig::with_platform_verifier().expect("configuración TLS"));
+        let only_pq = Arc::new(
+            ClientConfig::builder_with_provider(Arc::new(CryptoProvider {
+                kx_groups: vec![aws_lc_rs::kx_group::X25519MLKEM768],
+                ..aws_lc_rs::default_provider()
+            }))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_platform_verifier()
+            .unwrap()
+            .with_no_client_auth(),
+        );
+        let mut results = Vec::new();
+        for host in ["cloudflare.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"] {
+            let got = handshake(&app, host);
+            let supports_pq = handshake(&only_pq, host).is_ok();
+            println!("{host}: la app negocia {got:?}; el servidor admite el híbrido: {supports_pq}");
+            results.push((host, got, supports_pq));
+        }
+        // Donde el servidor lo admite, la app tiene que acabar con el híbrido (Cloudflare lo admite seguro).
+        for (host, got, supports_pq) in results {
+            if supports_pq || host == "cloudflare.com" {
+                assert_eq!(got, Ok(Some(NamedGroup::X25519MLKEM768)), "{host}");
+            }
+        }
+    }
+
+    /// Lo mismo, pero por reqwest: Cloudflare dice en `/cdn-cgi/trace` el intercambio de claves que ha visto
+    /// (`kex=`). Prueba el cliente de la biblioteca y uno sin nada configurado, como el que crea el actualizador.
+    /// Necesita red: `cargo test reqwest_negotiates -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "necesita red"]
+    async fn reqwest_negotiates_post_quantum_group() {
+        async fn kex(client: &reqwest::Client) -> String {
+            let body = client.get("https://cloudflare.com/cdn-cgi/trace").send().await.unwrap().text().await.unwrap();
+            body.lines().find_map(|l| l.strip_prefix("kex=")).unwrap_or("?").to_string()
+        }
+        let updater_like = reqwest::Client::builder().build().unwrap();
+        let library = super::client().unwrap();
+        let (a, b) = (kex(&updater_like).await, kex(&library).await);
+        println!("como el actualizador: kex={a}; biblioteca: kex={b}");
+        assert_eq!((a.as_str(), b.as_str()), ("X25519MLKEM768", "X25519MLKEM768"));
     }
 }

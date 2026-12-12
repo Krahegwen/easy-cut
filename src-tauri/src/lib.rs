@@ -15,6 +15,8 @@ mod test_window;
 use tauri::{Manager, RunEvent};
 
 pub fn run() {
+    // El TLS de todo el proceso (biblioteca y actualizador) con aws-lc-rs, antes de que nadie cree un cliente.
+    library::install_crypto_provider();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
