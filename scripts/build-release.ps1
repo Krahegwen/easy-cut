@@ -2,7 +2,8 @@
 # dentro del ejecutable. Lo usan tanto `pnpm build-release` en local como el workflow de release.
 #
 # - Rutas: Rust guarda las rutas de compilacion en los mensajes de panico; --remap-path-prefix las sustituye,
-#   para que el binario publicado no lleve el nombre de usuario ni la carpeta del repo.
+#   para que el binario publicado no lleve el nombre de usuario ni la carpeta del repo. El C de aws-lc (el TLS)
+#   guarda __FILE__ en sus errores y a eso no llega rustc: cl.exe lo recorta con /d1trimfile (via CFLAGS).
 # - Firma: con createUpdaterArtifacts, Tauri firma el instalador (.sig) con TAURI_SIGNING_PRIVATE_KEY. Si la
 #   variable no esta definida, se lee la clave de %USERPROFILE%\.tauri\easy-cut.key (sin contrasena). La clave
 #   nunca se imprime ni se copia al repo.
@@ -44,6 +45,9 @@ if ($null -eq $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
 $userRoot = $env:USERPROFILE.TrimEnd('\')
 $repoPath = $repoRoot.TrimEnd('\')
 $env:RUSTFLAGS = "--remap-path-prefix=$userRoot=~ --remap-path-prefix=$repoPath=easy-cut"
+# Las rutas del C (aws-lc esta en el registro de cargo, dentro de USERPROFILE) quedan como .cargo\registry\...
+# Aqui SI con la barra final. El crate cc parte CFLAGS por espacios: no vale con un USERPROFILE con espacios.
+$env:CFLAGS = ("$env:CFLAGS /d1trimfile:$userRoot\").Trim()
 
 Set-Location $repoRoot
 $tauriArgs = @('tauri', 'build')
